@@ -1,0 +1,987 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'mesrajacca@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isCoreServiceId(serviceId) {
+      return serviceId in [
+        'washing-machine',
+        'air-conditioner',
+        'cctv',
+        'refrigerator',
+        'fan',
+        'air-cooler',
+        'sofa-cleaning',
+        'car-cleaning',
+        'tv-installation',
+        'microwave',
+        'dishwasher',
+        'water-purifier',
+        'electrical',
+        'plumbing',
+        'home-cleaning'
+      ];
+    }
+
+    // 2. Validation Blueprints
+    function isValidService(data) {
+      return data.keys().hasAll([
+        'id', 'name', 'categoryGroup', 'tagline', 'description',
+        'imageUrl', 'startingPrice', 'rating', 'reviewCount',
+        'durationEstimate', 'isActive', 'subServices', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'name', 'categoryGroup', 'tagline', 'description',
+        'imageUrl', 'startingPrice', 'rating', 'reviewCount',
+        'durationEstimate', 'isActive', 'subServices', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+      data.categoryGroup in ['appliance', 'cleaning'] &&
+      data.tagline is string && data.tagline.size() >= 4 && data.tagline.size() <= 140 &&
+      data.description is string && data.description.size() >= 10 && data.description.size() <= 500 &&
+      data.imageUrl is string && data.imageUrl.size() >= 5 && data.imageUrl.size() <= 300 &&
+      data.startingPrice is number && data.startingPrice >= 0 && data.startingPrice <= 500000 &&
+      data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+      data.reviewCount is number && data.reviewCount >= 0 && data.reviewCount <= 1000000 &&
+      data.durationEstimate is string && data.durationEstimate.size() >= 2 && data.durationEstimate.size() <= 40 &&
+      data.isActive is bool &&
+      data.subServices is list && data.subServices.size() >= 1 && data.subServices.size() <= 20 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'fullName', 'email', 'phone', 'savedAddresses',
+        'favouriteServiceIds', 'theme', 'language',
+        'notificationsEnabled', 'bookingUpdatesEnabled',
+        'promoNotificationsEnabled', 'soundEffectsEnabled',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'fullName', 'email', 'phone', 'photoUrl', 'savedAddresses',
+        'familyMembers', 'favouriteServiceIds', 'theme', 'language',
+        'notificationsEnabled', 'bookingUpdatesEnabled',
+        'promoNotificationsEnabled', 'soundEffectsEnabled',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == userId &&
+      data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+      data.email is string && data.email.size() <= 120 &&
+      data.phone is string && data.phone.size() <= 24 &&
+      (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+      data.savedAddresses is list && data.savedAddresses.size() <= 10 &&
+      (!('familyMembers' in data) || (data.familyMembers is list && data.familyMembers.size() <= 10)) &&
+      data.favouriteServiceIds is list && data.favouriteServiceIds.size() <= 30 &&
+      (data.favouriteServiceIds.size() == 0 || data.favouriteServiceIds[0] is string) &&
+      data.theme in ['light', 'dark', 'aurora'] &&
+      data.language is string && data.language.size() >= 2 && data.language.size() <= 32 &&
+      data.notificationsEnabled is bool &&
+      data.bookingUpdatesEnabled is bool &&
+      data.promoNotificationsEnabled is bool &&
+      data.soundEffectsEnabled is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'customerName', 'customerEmail', 'customerPhone',
+        'serviceId', 'serviceName', 'subServiceName', 'applianceOrCleaningType',
+        'problemDescription', 'photoUrls', 'addressLabel', 'addressLine',
+        'city', 'district', 'state', 'landmark', 'pincode', 'preferredDate', 'timeSlot',
+        'minimumPrice', 'additionalCharges', 'discountAmount', 'promoCode',
+        'estimatedTotal', 'status', 'technicianName', 'technicianPhone',
+        'paymentStatus', 'rating', 'reviewText', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'customerName', 'customerEmail', 'customerPhone',
+        'serviceId', 'serviceName', 'subServiceName', 'applianceOrCleaningType',
+        'applianceBrand', 'problemDescription', 'photoUrls', 'addressLabel', 'addressLine',
+        'city', 'district', 'state', 'landmark', 'pincode', 'preferredDate', 'timeSlot',
+        'minimumPrice', 'additionalCharges', 'discountAmount', 'promoCode',
+        'estimatedTotal', 'estimateApproved', 'estimatorBreakdown', 'extraWorkQuote',
+        'status', 'assignedTechnicianId', 'assignedTechnicianEmail',
+        'technicianName', 'technicianPhone',
+        'technicianPhotoUrl', 'technicianLat', 'technicianLng',
+        'locationSharingActive', 'locationUpdatedAt', 'customerLat', 'customerLng',
+        'paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber',
+        'invoiceNumber', 'partsReplaced', 'warrantyInfo', 'warrantyCertificateId', 'applianceId',
+        'memberDiscountAmount', 'rating', 'reviewText', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      isValidId(data.serviceId) &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+      data.customerEmail is string && data.customerEmail.size() <= 120 &&
+      data.customerPhone is string && data.customerPhone.size() <= 24 &&
+      data.serviceName is string && data.serviceName.size() <= 80 &&
+      data.subServiceName is string && data.subServiceName.size() <= 100 &&
+      data.problemDescription is string && data.problemDescription.size() <= 800 &&
+      data.photoUrls is list && data.photoUrls.size() <= 4 &&
+      data.addressLine is string && data.addressLine.size() >= 4 && data.addressLine.size() <= 240 &&
+      data.pincode is string && data.pincode.matches('^[1-9][0-9]{5}$') &&
+      data.minimumPrice is number && data.minimumPrice >= 0 && data.minimumPrice <= 500000 &&
+      data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 500000 &&
+      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000 &&
+      data.estimatedTotal is number && data.estimatedTotal >= 0 && data.estimatedTotal <= 500000 &&
+      data.status in ['received', 'assigned', 'on_the_way', 'arrived', 'started', 'completed', 'cancelled'] &&
+      data.paymentStatus in ['pending', 'paid', 'successful', 'failed', 'refunded'] &&
+      data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+        'id', 'bookingId', 'userId', 'customerName', 'serviceId',
+        'serviceName', 'rating', 'comment', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'bookingId', 'userId', 'customerName', 'serviceId',
+        'serviceName', 'rating', 'comment', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.bookingId) &&
+      isValidId(data.userId) &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+      isValidId(data.serviceId) &&
+      data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 80 &&
+      data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+      data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 500 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll([
+        'id', 'code', 'title', 'description', 'discountType',
+        'discountValue', 'minOrderAmount', 'isActive'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'code', 'title', 'description', 'discountType',
+        'discountValue', 'minOrderAmount', 'isActive'
+      ]) &&
+      isValidId(data.id) &&
+      data.code is string && data.code.size() >= 3 && data.code.size() <= 24 &&
+      data.title is string && data.title.size() >= 3 && data.title.size() <= 80 &&
+      data.description is string && data.description.size() >= 4 && data.description.size() <= 160 &&
+      data.discountType in ['flat', 'percent'] &&
+      data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 100000 &&
+      data.minOrderAmount is number && data.minOrderAmount >= 0 && data.minOrderAmount <= 100000 &&
+      data.isActive is bool;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'customerName', 'subject', 'message', 'status', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'customerName', 'subject', 'message', 'status', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+      data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120 &&
+      data.message is string && data.message.size() >= 5 && data.message.size() <= 1000 &&
+      data.status in ['open', 'resolved'] &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidServiceArea(data) {
+      return data.keys().hasAll([
+        'pincode', 'state', 'stateCode', 'district', 'city', 'locality',
+        'supportedServiceIds', 'isActive', 'technicianStatus', 'technicianCount', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'pincode', 'state', 'stateCode', 'district', 'city', 'locality',
+        'supportedServiceIds', 'isActive', 'technicianStatus', 'technicianCount', 'updatedAt'
+      ]) &&
+      data.pincode is string && data.pincode.matches('^[1-9][0-9]{5}$') &&
+      data.state is string && data.state.size() >= 2 && data.state.size() <= 80 &&
+      data.stateCode is string && data.stateCode.size() <= 10 &&
+      data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
+      data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+      data.locality is string && data.locality.size() <= 100 &&
+      data.supportedServiceIds is list && data.supportedServiceIds.size() <= 30 &&
+      (data.supportedServiceIds.size() == 0 || data.supportedServiceIds[0] is string) &&
+      data.isActive is bool &&
+      data.technicianStatus in ['available', 'limited', 'unavailable'] &&
+      data.technicianCount is number && data.technicianCount >= 0 && data.technicianCount <= 500 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAreaRequest(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'pincode', 'state', 'district', 'city',
+        'customerName', 'customerEmail', 'customerPhone',
+        'requestedServiceId', 'requestedServiceName', 'notes', 'status', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'pincode', 'state', 'district', 'city',
+        'customerName', 'customerEmail', 'customerPhone',
+        'requestedServiceId', 'requestedServiceName', 'notes', 'status', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.pincode is string && data.pincode.matches('^[1-9][0-9]{5}$') &&
+      data.state is string && data.state.size() <= 80 &&
+      data.district is string && data.district.size() <= 80 &&
+      data.city is string && data.city.size() <= 80 &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+      data.customerEmail is string && data.customerEmail.size() <= 120 &&
+      data.customerPhone is string && data.customerPhone.size() <= 24 &&
+      data.requestedServiceId is string && data.requestedServiceId.size() <= 64 &&
+      data.requestedServiceName is string && data.requestedServiceName.size() <= 80 &&
+      data.notes is string && data.notes.size() <= 300 &&
+      data.status in ['waiting', 'notified', 'launched'] &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidAppliance(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'name', 'category', 'brand', 'modelNumber',
+        'purchaseDate', 'installationDate', 'lastServiceDate', 'nextServiceDate',
+        'customReminderDate', 'warrantyExpiryDate', 'warrantyDocUrl',
+        'imageUrl', 'notes', 'remindersEnabled', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'name', 'category', 'brand', 'modelNumber',
+        'serialNumber', 'photoUrl',
+        'purchaseDate', 'installationDate', 'lastServiceDate', 'nextServiceDate',
+        'customReminderDate', 'warrantyExpiryDate', 'warrantyDocUrl',
+        'imageUrl', 'notes', 'remindersEnabled', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+      data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
+      data.brand is string && data.brand.size() <= 60 &&
+      data.modelNumber is string && data.modelNumber.size() <= 80 &&
+      (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 80)) &&
+      (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 260000)) &&
+      data.purchaseDate is string && data.purchaseDate.size() <= 20 &&
+      data.installationDate is string && data.installationDate.size() <= 20 &&
+      data.lastServiceDate is string && data.lastServiceDate.size() <= 20 &&
+      data.nextServiceDate is string && data.nextServiceDate.size() <= 20 &&
+      data.customReminderDate is string && data.customReminderDate.size() <= 20 &&
+      data.warrantyExpiryDate is string && data.warrantyExpiryDate.size() <= 20 &&
+      data.warrantyDocUrl is string && data.warrantyDocUrl.size() <= 260000 &&
+      data.imageUrl is string && data.imageUrl.size() <= 300 &&
+      data.notes is string && data.notes.size() <= 400 &&
+      data.remindersEnabled is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentTransaction(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'bookingId', 'purpose', 'membershipPlanId', 'method',
+        'serviceCharge', 'additionalCharges', 'discountAmount', 'finalAmount',
+        'currency', 'status', 'gateway', 'gatewayOrderId', 'gatewayPaymentId',
+        'receiptNumber', 'customerName', 'customerEmail', 'refundAmount',
+        'refundReason', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'bookingId', 'purpose', 'membershipPlanId', 'method',
+        'serviceCharge', 'additionalCharges', 'discountAmount', 'finalAmount',
+        'currency', 'status', 'gateway', 'gatewayOrderId', 'gatewayPaymentId',
+        'receiptNumber', 'customerName', 'customerEmail', 'refundAmount',
+        'refundReason', 'failureReason', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.bookingId is string && data.bookingId.size() <= 64 &&
+      data.purpose in ['booking', 'membership', 'doctor_appointment'] &&
+      data.membershipPlanId is string && data.membershipPlanId.size() <= 40 &&
+      data.method in ['upi', 'gpay', 'phonepe', 'paytm', 'debit_card', 'credit_card', 'net_banking', 'wallet', 'cash', 'pay_at_hospital'] &&
+      data.serviceCharge is number && data.serviceCharge >= 0 && data.serviceCharge <= 500000 &&
+      data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 500000 &&
+      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000 &&
+      data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 500000 &&
+      data.currency == 'INR' &&
+      data.status in ['pending', 'successful', 'failed', 'refunded'] &&
+      data.gateway in ['razorpay', 'cash_after_service', 'pay_at_hospital'] &&
+      data.gatewayOrderId is string && data.gatewayOrderId.size() <= 100 &&
+      data.gatewayPaymentId is string && data.gatewayPaymentId.size() <= 100 &&
+      data.receiptNumber is string && data.receiptNumber.size() <= 64 &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+      data.customerEmail is string && data.customerEmail.size() <= 120 &&
+      data.refundAmount is number && data.refundAmount >= 0 && data.refundAmount <= 500000 &&
+      data.refundReason is string && data.refundReason.size() <= 300 &&
+      (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 240)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMembership(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'customerName', 'customerEmail', 'tier', 'status',
+        'validFrom', 'validUntil', 'renewalDate', 'discountPercent',
+        'priorityBooking', 'lastTransactionId', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'userId', 'customerName', 'customerEmail', 'tier', 'status',
+        'validFrom', 'validUntil', 'renewalDate', 'discountPercent',
+        'priorityBooking', 'lastTransactionId', 'updatedAt'
+      ]) &&
+      isValidId(data.userId) &&
+      data.userId == userId &&
+      data.customerName is string && data.customerName.size() <= 80 &&
+      data.customerEmail is string && data.customerEmail.size() <= 120 &&
+      data.tier in ['free', 'monthly', 'yearly'] &&
+      data.status in ['active', 'expired', 'cancelled'] &&
+      data.validFrom is string && data.validFrom.size() <= 40 &&
+      data.validUntil is string && data.validUntil.size() <= 40 &&
+      data.renewalDate is string && data.renewalDate.size() <= 40 &&
+      data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100 &&
+      data.priorityBooking is bool &&
+      data.lastTransactionId is string && data.lastTransactionId.size() <= 80 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+        'id', 'membershipPlans', 'enabledPaymentMethods',
+        'cashAfterServiceEnabled', 'reminderIntervalsDays', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'membershipPlans', 'enabledPaymentMethods',
+        'cashAfterServiceEnabled', 'reminderIntervalsDays', 'pricingRules',
+        'healthCheckupPackages', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.membershipPlans is list && data.membershipPlans.size() >= 1 && data.membershipPlans.size() <= 10 &&
+      data.enabledPaymentMethods is list && data.enabledPaymentMethods.size() <= 12 &&
+      data.cashAfterServiceEnabled is bool &&
+      data.reminderIntervalsDays is map &&
+      (!('pricingRules' in data) || (data.pricingRules is list && data.pricingRules.size() <= 25)) &&
+      (!('healthCheckupPackages' in data) || (data.healthCheckupPackages is list && data.healthCheckupPackages.size() <= 20)) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTechnician(data) {
+      return data.keys().hasAll([
+        'id', 'email', 'fullName', 'phone', 'photoUrl', 'specialisation',
+        'serviceIds', 'yearsExperience', 'verifiedByAdmin', 'qualifications',
+        'rating', 'completedCount', 'serviceAreaPincodes', 'availabilityStatus', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'email', 'fullName', 'phone', 'photoUrl', 'specialisation',
+        'serviceIds', 'yearsExperience', 'verifiedByAdmin', 'qualifications',
+        'rating', 'completedCount', 'serviceAreaPincodes',
+        'state', 'district', 'city', 'pincode', 'address', 'lat', 'lng',
+        'baseChargeINR', 'workingHours', 'availableSlots', 'allowsMemberDiscount', 'addedByUid',
+        'availabilityStatus', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+      data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+      data.phone is string && data.phone.size() <= 24 &&
+      data.photoUrl is string && data.photoUrl.size() <= 260000 &&
+      data.specialisation is string && data.specialisation.size() <= 120 &&
+      data.serviceIds is list && data.serviceIds.size() <= 20 &&
+      (data.serviceIds.size() == 0 || data.serviceIds[0] is string) &&
+      data.yearsExperience is number && data.yearsExperience >= 0 && data.yearsExperience <= 60 &&
+      data.verifiedByAdmin is bool &&
+      data.qualifications is string && data.qualifications.size() <= 200 &&
+      data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+      data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 100000 &&
+      data.serviceAreaPincodes is list && data.serviceAreaPincodes.size() <= 100 &&
+      (data.serviceAreaPincodes.size() == 0 || data.serviceAreaPincodes[0] is string) &&
+      (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+      (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
+      (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+      (!('pincode' in data) || (data.pincode is string && data.pincode.size() <= 10)) &&
+      (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+      (!('lat' in data) || data.lat == null || data.lat is number) &&
+      (!('lng' in data) || data.lng == null || data.lng is number) &&
+      (!('baseChargeINR' in data) || (data.baseChargeINR is number && data.baseChargeINR >= 0 && data.baseChargeINR <= 100000)) &&
+      (!('workingHours' in data) || (data.workingHours is string && data.workingHours.size() <= 80)) &&
+      (!('availableSlots' in data) || (data.availableSlots is list && data.availableSlots.size() <= 12)) &&
+      (!('allowsMemberDiscount' in data) || data.allowsMemberDiscount is bool) &&
+      (!('addedByUid' in data) || (data.addedByUid is string && data.addedByUid.size() <= 128)) &&
+      data.availabilityStatus in ['available', 'on_job', 'offline'] &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidWarrantyCertificate(data) {
+      return data.keys().hasAll([
+        'id', 'certificateNumber', 'bookingId', 'userId', 'customerName',
+        'applianceDetails', 'servicePerformed', 'partsReplaced', 'technicianName',
+        'startDate', 'expiryDate', 'terms', 'issuedByEmail', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'certificateNumber', 'bookingId', 'userId', 'customerName',
+        'applianceDetails', 'servicePerformed', 'partsReplaced', 'technicianName',
+        'startDate', 'expiryDate', 'terms', 'issuedByEmail', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.certificateNumber is string && data.certificateNumber.size() >= 4 && data.certificateNumber.size() <= 64 &&
+      isValidId(data.bookingId) &&
+      isValidId(data.userId) &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+      data.applianceDetails is string && data.applianceDetails.size() <= 160 &&
+      data.servicePerformed is string && data.servicePerformed.size() <= 160 &&
+      data.partsReplaced is string && data.partsReplaced.size() <= 500 &&
+      data.technicianName is string && data.technicianName.size() <= 80 &&
+      data.startDate is string && data.startDate.size() <= 20 &&
+      data.expiryDate is string && data.expiryDate.size() <= 20 &&
+      data.terms is string && data.terms.size() <= 600 &&
+      data.issuedByEmail is string && data.issuedByEmail.size() <= 120 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidDoctorAppointment(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'patientName', 'patientEmail', 'patientPhone', 'patientConcernNote',
+        'doctorId', 'doctorName', 'doctorQualifications', 'doctorRegistrationNo',
+        'credentialsVerified', 'speciality', 'hospitalId', 'hospitalName',
+        'hospitalPhone', 'hospitalAddress', 'district', 'location',
+        'appointmentDate', 'appointmentTime', 'consultationFeeINR', 'status',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'patientName', 'patientEmail', 'patientPhone', 'patientRelation', 'patientConcernNote',
+        'doctorId', 'doctorName', 'doctorQualifications', 'doctorRegistrationNo',
+        'credentialsVerified', 'speciality', 'consultationMode', 'hospitalId', 'hospitalName',
+        'hospitalPhone', 'hospitalAddress', 'district', 'location',
+        'appointmentDate', 'appointmentTime', 'consultationFeeINR',
+        'originalFeeINR', 'memberDiscountAmount', 'priorityApplied',
+        'paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber', 'refundStatus',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
+      data.patientEmail is string && data.patientEmail.size() <= 120 &&
+      data.patientPhone is string && data.patientPhone.size() >= 6 && data.patientPhone.size() <= 24 &&
+      (!('patientRelation' in data) || (data.patientRelation is string && data.patientRelation.size() <= 40)) &&
+      data.patientConcernNote is string && data.patientConcernNote.size() <= 300 &&
+      isValidId(data.doctorId) &&
+      data.doctorName is string && data.doctorName.size() >= 2 && data.doctorName.size() <= 80 &&
+      data.doctorQualifications is string && data.doctorQualifications.size() >= 2 && data.doctorQualifications.size() <= 140 &&
+      data.doctorRegistrationNo is string && data.doctorRegistrationNo.size() >= 3 && data.doctorRegistrationNo.size() <= 40 &&
+      data.credentialsVerified == true &&
+      data.speciality in [
+        'General Medicine', 'Cardiology', 'Dermatology', 'Dentistry', 'Ophthalmology',
+        'Gastroenterology', 'Orthopedics', 'Pediatrics', 'ENT', 'Neurology',
+        'Nephrology', 'Urology', 'Gynecology', 'Endocrinology', 'Pulmonology',
+        'Psychiatry', 'Oncology', 'Rheumatology', 'Hematology', 'Infectious Disease'
+      ] &&
+      (!('consultationMode' in data) || data.consultationMode in ['In-Person Hospital Visit', 'Online Video Consultation']) &&
+      isValidId(data.hospitalId) &&
+      data.hospitalName is string && data.hospitalName.size() >= 2 && data.hospitalName.size() <= 120 &&
+      data.hospitalPhone is string && data.hospitalPhone.size() <= 32 &&
+      data.hospitalAddress is string && data.hospitalAddress.size() <= 240 &&
+      data.district is string && data.district.size() >= 2 && data.district.size() <= 60 &&
+      data.location is string && data.location.size() >= 2 && data.location.size() <= 80 &&
+      data.appointmentDate is string && data.appointmentDate.size() >= 8 && data.appointmentDate.size() <= 20 &&
+      data.appointmentTime is string && data.appointmentTime.size() >= 4 && data.appointmentTime.size() <= 40 &&
+      data.consultationFeeINR is number && data.consultationFeeINR >= 0 && data.consultationFeeINR <= 25000 &&
+      (!('originalFeeINR' in data) || (data.originalFeeINR is number && data.originalFeeINR >= 0 && data.originalFeeINR <= 25000)) &&
+      (!('memberDiscountAmount' in data) || (data.memberDiscountAmount is number && data.memberDiscountAmount >= 0 && data.memberDiscountAmount <= 25000)) &&
+      (!('priorityApplied' in data) || data.priorityApplied is bool) &&
+      (!('paymentStatus' in data) || data.paymentStatus in ['pending', 'paid', 'successful', 'failed', 'refunded']) &&
+      (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 32)) &&
+      (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 80)) &&
+      (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 64)) &&
+      (!('refundStatus' in data) || data.refundStatus in ['none', 'refunded']) &&
+      data.status in ['confirmed', 'completed', 'cancelled'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidKeralaHospital(data) {
+      return data.keys().hasAll([
+        'id', 'name', 'district', 'city', 'address', 'pincode', 'phone', 'emergencyPhone',
+        'googleMapsUrl', 'departments', 'ownershipType', 'photoVerified', 'accreditation',
+        'visitingHours', 'detailsVerified', 'sourceDataset', 'addedByUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'name', 'district', 'city', 'address', 'pincode', 'phone', 'emergencyPhone',
+        'websiteUrl', 'email', 'googleMapsUrl', 'departments', 'ownershipType',
+        'imageUrl', 'photoVerified', 'photoSource', 'accreditation', 'visitingHours',
+        'detailsVerified', 'sourceDataset', 'addedByUid', 'addedByName', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.addedByUid) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+      data.district in [
+        'Thiruvananthapuram', 'Kollam', 'Pathanamthitta', 'Alappuzha',
+        'Kottayam', 'Idukki', 'Ernakulam', 'Thrissur',
+        'Palakkad', 'Malappuram', 'Kozhikode', 'Wayanad',
+        'Kannur', 'Kasaragod'
+      ] &&
+      data.city is string && data.city.size() >= 2 && data.city.size() <= 100 &&
+      data.address is string && data.address.size() >= 4 && data.address.size() <= 260 &&
+      data.pincode is string && data.pincode.size() <= 10 &&
+      data.phone is string && data.phone.size() <= 40 &&
+      data.emergencyPhone is string && data.emergencyPhone.size() <= 40 &&
+      (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 240)) &&
+      (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+      data.googleMapsUrl is string && data.googleMapsUrl.size() >= 10 && data.googleMapsUrl.size() <= 320 &&
+      data.departments is list && data.departments.size() <= 15 &&
+      (data.departments.size() == 0 || data.departments[0] is string) &&
+      data.ownershipType in ['Public / Government', 'Private', 'Not Verified'] &&
+      (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 320)) &&
+      data.photoVerified is bool &&
+      (!('photoSource' in data) || (data.photoSource is string && data.photoSource.size() <= 120)) &&
+      data.accreditation is string && data.accreditation.size() <= 160 &&
+      data.visitingHours is string && data.visitingHours.size() <= 120 &&
+      data.detailsVerified is bool &&
+      data.sourceDataset is string && data.sourceDataset.size() <= 100 &&
+      (!('addedByName' in data) || (data.addedByName is string && data.addedByName.size() <= 80)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // 3. Collection Match Blocks
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+      allow create: if isValidId(serviceId) && isAdmin() && isValidService(incoming()) && incoming().id == serviceId && incoming().updatedAt == request.time;
+      allow update: if isValidId(serviceId) && isAdmin() && isValidService(incoming()) && incoming().id == existing().id && incoming().updatedAt == request.time;
+      allow delete: if isValidId(serviceId) && isAdmin();
+    }
+
+    match /offers/{offerId} {
+      allow get: if isValidId(offerId);
+      allow list: if true;
+      allow create: if isValidId(offerId) && isAdmin() && isValidOffer(incoming()) && incoming().id == offerId;
+      allow update: if isValidId(offerId) && isAdmin() && isValidOffer(incoming()) && incoming().id == existing().id;
+      allow delete: if isValidId(offerId) && isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isValidId(reviewId) && isVerifiedUser() && isValidReview(incoming()) &&
+        incoming().id == reviewId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/bookings/$(incoming().bookingId));
+      allow update, delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerifiedUser() && isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerifiedUser() &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (
+          isOwner(userId) &&
+          incoming().email == request.auth.token.email &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'email', 'phone', 'photoUrl', 'savedAddresses', 'familyMembers', 'favouriteServiceIds',
+            'theme', 'language', 'notificationsEnabled', 'bookingUpdatesEnabled',
+            'promoNotificationsEnabled', 'soundEffectsEnabled', 'updatedAt'
+          ])
+        ));
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        isAdmin() ||
+        (isVerifiedUser() && existing().assignedTechnicianEmail == request.auth.token.email)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin() ||
+        (isVerifiedUser() && resource.data.assignedTechnicianEmail == request.auth.token.email)
+      );
+      allow create: if isValidId(bookingId) && isVerifiedUser() &&
+        isValidBooking(incoming()) &&
+        incoming().id == bookingId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'received' &&
+        incoming().additionalCharges == 0 &&
+        incoming().paymentStatus == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isCoreServiceId(incoming().serviceId) || exists(/databases/$(database)/documents/services/$(incoming().serviceId)));
+      allow update: if isValidId(bookingId) && isAdmin() &&
+        isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().serviceId == existing().serviceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(bookingId) && isVerifiedUser() &&
+        isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().serviceId == existing().serviceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().assignedTechnicianEmail == request.auth.token.email &&
+        incoming().assignedTechnicianEmail == existing().assignedTechnicianEmail &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'technicianLat', 'technicianLng', 'locationSharingActive',
+          'locationUpdatedAt', 'partsReplaced', 'extraWorkQuote', 'updatedAt'
+        ]);
+      allow update: if isValidId(bookingId) && isVerifiedUser() &&
+        isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().serviceId == existing().serviceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().userId == request.auth.uid &&
+        (
+          (
+            existing().status in ['received', 'assigned', 'on_the_way'] &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'locationSharingActive', 'updatedAt'])
+          ) ||
+          (
+            existing().status == 'completed' &&
+            incoming().status == 'completed' &&
+            incoming().rating >= 1 && incoming().rating <= 5 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'reviewText', 'updatedAt'])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['customerLat', 'customerLng', 'applianceId', 'updatedAt'])
+          ) ||
+          (
+            incoming().customerEmail == request.auth.token.email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['customerEmail', 'updatedAt'])
+          ) ||
+          (
+            'extraWorkQuote' in existing() &&
+            existing().extraWorkQuote.status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['extraWorkQuote', 'additionalCharges', 'estimatedTotal', 'updatedAt']) &&
+            incoming().extraWorkQuote.status in ['approved', 'rejected']
+          )
+        );
+      allow update: if isValidId(bookingId) && isVerifiedUser() &&
+        isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().serviceId == existing().serviceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().userId == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber', 'updatedAt']) &&
+        incoming().transactionId.size() >= 4 &&
+        exists(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)) &&
+        get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.userId == request.auth.uid &&
+        (
+          incoming().paymentStatus == 'pending' ||
+          (
+            incoming().paymentStatus in ['successful', 'paid'] &&
+            get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.status == 'successful'
+          )
+        );
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(ticketId) && isVerifiedUser() &&
+        isValidSupportTicket(incoming()) &&
+        incoming().id == ticketId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(ticketId) && isAdmin() &&
+        isValidSupportTicket(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
+
+    match /serviceAreas/{pincode} {
+      allow get: if isValidId(pincode);
+      allow list: if true;
+      allow create: if isValidId(pincode) && isAdmin() && isValidServiceArea(incoming()) && incoming().pincode == pincode && incoming().updatedAt == request.time;
+      allow update: if isValidId(pincode) && isAdmin() && isValidServiceArea(incoming()) && incoming().pincode == existing().pincode && incoming().updatedAt == request.time;
+      allow delete: if isValidId(pincode) && isAdmin();
+    }
+
+    match /areaRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId) && isVerifiedUser() &&
+        isValidAreaRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'waiting' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(requestId) && isAdmin() &&
+        isValidAreaRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    match /appliances/{applianceId} {
+      allow get: if isValidId(applianceId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(applianceId) && isVerifiedUser() &&
+        isValidAppliance(incoming()) &&
+        incoming().id == applianceId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(applianceId) && isVerifiedUser() &&
+        isValidAppliance(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(applianceId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /paymentTransactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(transactionId) && isVerifiedUser() &&
+        isValidPaymentTransaction(incoming()) &&
+        incoming().id == transactionId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().gateway == 'cash_after_service' && incoming().status == 'pending' && incoming().purpose == 'booking') ||
+          (incoming().gateway == 'pay_at_hospital' && incoming().status == 'pending' && incoming().purpose == 'doctor_appointment') ||
+          (incoming().gateway == 'razorpay' && incoming().status == 'failed') ||
+          (incoming().gateway == 'razorpay' && incoming().status == 'successful' && incoming().gatewayOrderId.size() >= 6 && incoming().gatewayPaymentId.size() >= 6)
+        );
+      allow update: if isValidId(transactionId) && isAdmin() &&
+        isValidPaymentTransaction(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(transactionId) && isAdmin();
+    }
+
+    match /memberships/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isVerifiedUser() &&
+        isValidMembership(incoming(), userId) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            (
+              incoming().tier == 'free' ||
+              (
+                incoming().tier in ['monthly', 'yearly'] &&
+                incoming().lastTransactionId.size() >= 4 &&
+                exists(/databases/$(database)/documents/paymentTransactions/$(incoming().lastTransactionId)) &&
+                get(/databases/$(database)/documents/paymentTransactions/$(incoming().lastTransactionId)).data.userId == request.auth.uid &&
+                get(/databases/$(database)/documents/paymentTransactions/$(incoming().lastTransactionId)).data.status == 'successful' &&
+                get(/databases/$(database)/documents/paymentTransactions/$(incoming().lastTransactionId)).data.purpose == 'membership'
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if true;
+      allow create, update: if isValidId(configId) && isAdmin() &&
+        isValidAppConfig(incoming()) &&
+        incoming().id == configId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    match /technicians/{technicianId} {
+      allow get: if isValidId(technicianId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(technicianId) && isVerifiedUser() &&
+        isValidTechnician(incoming()) &&
+        incoming().id == technicianId &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().verifiedByAdmin == false &&
+            incoming().email == request.auth.token.email &&
+            incoming().rating == 5 &&
+            incoming().completedCount == 0 &&
+            (!('addedByUid' in incoming()) || incoming().addedByUid == request.auth.uid)
+          )
+        );
+      allow update: if isValidId(technicianId) && isVerifiedUser() &&
+        isValidTechnician(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().email == request.auth.token.email &&
+            existing().verifiedByAdmin == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['availabilityStatus', 'availableSlots', 'workingHours', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(technicianId) && isAdmin();
+    }
+
+    match /warrantyCertificates/{certificateId} {
+      allow get: if isValidId(certificateId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(certificateId) && isAdmin() &&
+        isValidWarrantyCertificate(incoming()) &&
+        incoming().id == certificateId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(certificateId) && isAdmin() &&
+        isValidWarrantyCertificate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(certificateId) && isAdmin();
+    }
+
+    match /doctorAppointments/{appointmentId} {
+      allow get: if isValidId(appointmentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(appointmentId) && isVerifiedUser() &&
+        isValidDoctorAppointment(incoming()) &&
+        incoming().id == appointmentId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'confirmed' &&
+        (!('paymentStatus' in incoming()) || incoming().paymentStatus == 'pending') &&
+        (!('refundStatus' in incoming()) || incoming().refundStatus == 'none') &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(appointmentId) && isVerifiedUser() &&
+        isValidDoctorAppointment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().doctorId == existing().doctorId &&
+        incoming().hospitalId == existing().hospitalId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'confirmed' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber', 'updatedAt']) &&
+            incoming().transactionId.size() >= 4 &&
+            exists(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)) &&
+            get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.userId == request.auth.uid &&
+            get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.purpose == 'doctor_appointment' &&
+            (
+              incoming().paymentStatus == 'pending' ||
+              (
+                incoming().paymentStatus in ['successful', 'paid'] &&
+                get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.status == 'successful'
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(appointmentId) && isAdmin();
+    }
+
+    match /keralaHospitals/{hospitalId} {
+      allow get: if isValidId(hospitalId);
+      allow list: if true;
+      allow create: if isValidId(hospitalId) && isVerifiedUser() &&
+        isValidKeralaHospital(incoming()) &&
+        incoming().id == hospitalId &&
+        incoming().addedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().detailsVerified == false &&
+            incoming().photoVerified == false &&
+            (!('imageUrl' in incoming()) || incoming().imageUrl == '')
+          )
+        );
+      allow update: if isValidId(hospitalId) && isVerifiedUser() &&
+        isValidKeralaHospital(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().addedByUid == existing().addedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().addedByUid == request.auth.uid &&
+            existing().detailsVerified == false &&
+            incoming().detailsVerified == false &&
+            incoming().photoVerified == false &&
+            (!('imageUrl' in incoming()) || incoming().imageUrl == '') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'city', 'address', 'pincode', 'phone', 'emergencyPhone',
+              'websiteUrl', 'email', 'googleMapsUrl', 'departments', 'ownershipType',
+              'accreditation', 'visitingHours', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(hospitalId) && isVerifiedUser() && (
+        isAdmin() ||
+        (existing().addedByUid == request.auth.uid && existing().detailsVerified == false)
+      );
+    }
+  }
+}

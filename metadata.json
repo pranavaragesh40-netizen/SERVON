@@ -1,0 +1,8 @@
+{
+  "name": "Remix SERVEON",
+  "description": "Book trusted home appliance installation, repair, maintenance, and deep cleaning services at transparent starting prices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,1105 @@
+{
+  "entities": {
+    "Service": {
+      "title": "Service",
+      "description": "A home appliance or cleaning service category offered on SERVEON with editable minimum starting prices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "categoryGroup": {
+          "type": "string",
+          "enum": ["appliance", "cleaning"]
+        },
+        "tagline": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 500
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 300
+        },
+        "startingPrice": {
+          "type": "number"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "durationEstimate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "subServices": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "categoryGroup",
+        "tagline",
+        "description",
+        "imageUrl",
+        "startingPrice",
+        "rating",
+        "reviewCount",
+        "durationEstimate",
+        "isActive",
+        "subServices",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile, saved addresses, favourites, and app preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "savedAddresses": {
+          "type": "array"
+        },
+        "familyMembers": {
+          "type": "array"
+        },
+        "favouriteServiceIds": {
+          "type": "array"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "aurora"]
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "notificationsEnabled": {
+          "type": "boolean"
+        },
+        "bookingUpdatesEnabled": {
+          "type": "boolean"
+        },
+        "promoNotificationsEnabled": {
+          "type": "boolean"
+        },
+        "soundEffectsEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "phone",
+        "savedAddresses",
+        "favouriteServiceIds",
+        "theme",
+        "language",
+        "notificationsEnabled",
+        "bookingUpdatesEnabled",
+        "promoNotificationsEnabled",
+        "soundEffectsEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Customer service booking with pricing breakdown, photo attachments, and 5-stage tracking status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "customerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "serviceId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "subServiceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "applianceOrCleaningType": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "problemDescription": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "photoUrls": {
+          "type": "array"
+        },
+        "addressLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "addressLine": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 240
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "district": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "state": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "landmark": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "pincode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[1-9][0-9]{5}$"
+        },
+        "preferredDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "timeSlot": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "minimumPrice": {
+          "type": "number"
+        },
+        "additionalCharges": {
+          "type": "number"
+        },
+        "discountAmount": {
+          "type": "number"
+        },
+        "promoCode": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "estimatedTotal": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["received", "assigned", "on_the_way", "arrived", "started", "completed", "cancelled"]
+        },
+        "technicianName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "technicianPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "technicianPhotoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "technicianLat": {
+          "type": ["number", "null"]
+        },
+        "technicianLng": {
+          "type": ["number", "null"]
+        },
+        "locationSharingActive": {
+          "type": "boolean"
+        },
+        "locationUpdatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "customerLat": {
+          "type": ["number", "null"]
+        },
+        "customerLng": {
+          "type": ["number", "null"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["pending", "paid", "successful", "failed", "refunded"]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "transactionId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "receiptNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "partsReplaced": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "warrantyInfo": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "applianceId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "memberDiscountAmount": {
+          "type": "number"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewText": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "applianceBrand": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "estimateApproved": {
+          "type": "boolean"
+        },
+        "estimatorBreakdown": {
+          "type": "object"
+        },
+        "extraWorkQuote": {
+          "type": "object"
+        },
+        "assignedTechnicianId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "assignedTechnicianEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "warrantyCertificateId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "customerName",
+        "customerEmail",
+        "customerPhone",
+        "serviceId",
+        "serviceName",
+        "subServiceName",
+        "applianceOrCleaningType",
+        "problemDescription",
+        "photoUrls",
+        "addressLabel",
+        "addressLine",
+        "city",
+        "district",
+        "state",
+        "landmark",
+        "pincode",
+        "preferredDate",
+        "timeSlot",
+        "minimumPrice",
+        "additionalCharges",
+        "discountAmount",
+        "promoCode",
+        "estimatedTotal",
+        "status",
+        "technicianName",
+        "technicianPhone",
+        "paymentStatus",
+        "rating",
+        "reviewText",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Public customer review and rating for a service.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "serviceId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "rating": {
+          "type": "number"
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "bookingId",
+        "userId",
+        "customerName",
+        "serviceId",
+        "serviceName",
+        "rating",
+        "comment",
+        "createdAt"
+      ]
+    },
+    "Offer": {
+      "title": "Offer",
+      "description": "Promotional discount offer applicable during service booking.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 160
+        },
+        "discountType": {
+          "type": "string",
+          "enum": ["flat", "percent"]
+        },
+        "discountValue": {
+          "type": "number"
+        },
+        "minOrderAmount": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "title",
+        "description",
+        "discountType",
+        "discountValue",
+        "minOrderAmount",
+        "isActive"
+      ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support message or problem report.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "customerName",
+        "subject",
+        "message",
+        "status",
+        "createdAt"
+      ]
+    },
+    "ServiceArea": {
+      "title": "ServiceArea",
+      "description": "PIN-code-based service coverage area activated and managed by SERVEON administrators.",
+      "type": "object",
+      "properties": {
+        "pincode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[1-9][0-9]{5}$"
+        },
+        "state": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "stateCode": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "district": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "locality": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "supportedServiceIds": {
+          "type": "array"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "technicianStatus": {
+          "type": "string",
+          "enum": ["available", "limited", "unavailable"]
+        },
+        "technicianCount": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "pincode",
+        "state",
+        "stateCode",
+        "district",
+        "city",
+        "locality",
+        "supportedServiceIds",
+        "isActive",
+        "technicianStatus",
+        "technicianCount",
+        "updatedAt"
+      ]
+    },
+    "AreaRequest": {
+      "title": "AreaRequest",
+      "description": "Customer Notify Me request for an unsupported or inactive PIN code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pincode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[1-9][0-9]{5}$"
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "customerEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "requestedServiceId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "requestedServiceName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "notified", "launched"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "pincode",
+        "state",
+        "district",
+        "city",
+        "customerName",
+        "customerEmail",
+        "customerPhone",
+        "requestedServiceId",
+        "requestedServiceName",
+        "notes",
+        "status",
+        "createdAt"
+      ]
+    },
+    "Appliance": {
+      "title": "Appliance",
+      "description": "Registered home appliance in SERVEON Home Care with warranty and maintenance schedule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "userId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 40 },
+        "brand": { "type": "string", "maxLength": 60 },
+        "modelNumber": { "type": "string", "maxLength": 80 },
+        "purchaseDate": { "type": "string", "maxLength": 20 },
+        "installationDate": { "type": "string", "maxLength": 20 },
+        "lastServiceDate": { "type": "string", "maxLength": 20 },
+        "nextServiceDate": { "type": "string", "maxLength": 20 },
+        "customReminderDate": { "type": "string", "maxLength": 20 },
+        "warrantyExpiryDate": { "type": "string", "maxLength": 20 },
+        "warrantyDocUrl": { "type": "string", "maxLength": 260000 },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "serialNumber": { "type": "string", "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 260000 },
+        "remindersEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "name", "category", "brand", "modelNumber",
+        "purchaseDate", "installationDate", "lastServiceDate", "nextServiceDate",
+        "customReminderDate", "warrantyExpiryDate", "warrantyDocUrl",
+        "imageUrl", "notes", "remindersEnabled", "createdAt", "updatedAt"
+      ]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Verified payment record for home bookings, doctor appointments, or SERVEON PLUS memberships (never stores card/CVV/UPI PIN).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "userId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "bookingId": { "type": "string", "maxLength": 64 },
+        "purpose": { "type": "string", "enum": ["booking", "membership", "doctor_appointment"] },
+        "membershipPlanId": { "type": "string", "maxLength": 40 },
+        "method": { "type": "string", "enum": ["upi", "gpay", "phonepe", "paytm", "debit_card", "credit_card", "net_banking", "wallet", "cash", "pay_at_hospital"] },
+        "serviceCharge": { "type": "number" },
+        "additionalCharges": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "finalAmount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["pending", "successful", "failed", "refunded"] },
+        "gateway": { "type": "string", "enum": ["razorpay", "cash_after_service", "pay_at_hospital"] },
+        "gatewayOrderId": { "type": "string", "maxLength": 100 },
+        "gatewayPaymentId": { "type": "string", "maxLength": 100 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "customerEmail": { "type": "string", "maxLength": 120 },
+        "refundAmount": { "type": "number" },
+        "refundReason": { "type": "string", "maxLength": 300 },
+        "failureReason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "bookingId", "purpose", "membershipPlanId", "method",
+        "serviceCharge", "additionalCharges", "discountAmount", "finalAmount",
+        "currency", "status", "gateway", "gatewayOrderId", "gatewayPaymentId",
+        "receiptNumber", "customerName", "customerEmail", "refundAmount",
+        "refundReason", "createdAt", "updatedAt"
+      ]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "Customer SERVEON PLUS subscription record with validity and renewal date.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "customerEmail": { "type": "string", "maxLength": 120 },
+        "tier": { "type": "string", "enum": ["free", "monthly", "yearly"] },
+        "status": { "type": "string", "enum": ["active", "expired", "cancelled"] },
+        "validFrom": { "type": "string", "maxLength": 40 },
+        "validUntil": { "type": "string", "maxLength": 40 },
+        "renewalDate": { "type": "string", "maxLength": 40 },
+        "discountPercent": { "type": "number" },
+        "priorityBooking": { "type": "boolean" },
+        "lastTransactionId": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "customerName", "customerEmail", "tier", "status",
+        "validFrom", "validUntil", "renewalDate", "discountPercent",
+        "priorityBooking", "lastTransactionId", "updatedAt"
+      ]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Admin-managed SERVEON PLUS plans, health checkup packages, enabled payment methods, and maintenance reminder intervals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40 },
+        "membershipPlans": { "type": "array" },
+        "enabledPaymentMethods": { "type": "array" },
+        "cashAfterServiceEnabled": { "type": "boolean" },
+        "reminderIntervalsDays": { "type": "object" },
+        "pricingRules": { "type": "array" },
+        "healthCheckupPackages": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "membershipPlans", "enabledPaymentMethods",
+        "cashAfterServiceEnabled", "reminderIntervalsDays", "updatedAt"
+      ]
+    },
+    "Technician": {
+      "title": "Technician",
+      "description": "SERVEON All-India field service provider profile approved by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 120 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "photoUrl": { "type": "string", "maxLength": 260000 },
+        "specialisation": { "type": "string", "maxLength": 120 },
+        "serviceIds": { "type": "array" },
+        "yearsExperience": { "type": "number" },
+        "verifiedByAdmin": { "type": "boolean" },
+        "qualifications": { "type": "string", "maxLength": 200 },
+        "rating": { "type": "number" },
+        "completedCount": { "type": "number" },
+        "serviceAreaPincodes": { "type": "array" },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "address": { "type": "string", "maxLength": 240 },
+        "lat": { "type": ["number", "null"] },
+        "lng": { "type": ["number", "null"] },
+        "baseChargeINR": { "type": "number" },
+        "workingHours": { "type": "string", "maxLength": 80 },
+        "availableSlots": { "type": "array" },
+        "allowsMemberDiscount": { "type": "boolean" },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "availabilityStatus": { "type": "string", "enum": ["available", "on_job", "offline"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "email", "fullName", "phone", "photoUrl", "specialisation",
+        "serviceIds", "yearsExperience", "verifiedByAdmin", "qualifications",
+        "rating", "completedCount", "serviceAreaPincodes", "availabilityStatus", "updatedAt"
+      ]
+    },
+    "WarrantyCertificate": {
+      "title": "WarrantyCertificate",
+      "description": "Digital warranty certificate issued by SERVEON admin on a completed service booking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "certificateNumber": { "type": "string", "maxLength": 64 },
+        "bookingId": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "applianceDetails": { "type": "string", "maxLength": 160 },
+        "servicePerformed": { "type": "string", "maxLength": 160 },
+        "partsReplaced": { "type": "string", "maxLength": 500 },
+        "technicianName": { "type": "string", "maxLength": 80 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "terms": { "type": "string", "maxLength": 600 },
+        "issuedByEmail": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "certificateNumber", "bookingId", "userId", "customerName",
+        "applianceDetails", "servicePerformed", "partsReplaced", "technicianName",
+        "startDate", "expiryDate", "terms", "issuedByEmail", "createdAt"
+      ]
+    },
+    "DoctorAppointment": {
+      "title": "DoctorAppointment",
+      "description": "Private patient-owned hospital doctor appointment booked through the AI Doctor Finder with verified credentials.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "patientEmail": { "type": "string", "maxLength": 120 },
+        "patientPhone": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "patientRelation": { "type": "string", "maxLength": 40 },
+        "patientConcernNote": { "type": "string", "maxLength": 300 },
+        "doctorId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "doctorQualifications": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "doctorRegistrationNo": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "credentialsVerified": { "type": "boolean" },
+        "speciality": {
+          "type": "string",
+          "enum": [
+            "General Medicine",
+            "Cardiology",
+            "Dermatology",
+            "Dentistry",
+            "Ophthalmology",
+            "Gastroenterology",
+            "Orthopedics",
+            "Pediatrics",
+            "ENT",
+            "Neurology",
+            "Nephrology",
+            "Urology",
+            "Gynecology",
+            "Endocrinology",
+            "Pulmonology",
+            "Psychiatry",
+            "Oncology",
+            "Rheumatology",
+            "Hematology",
+            "Infectious Disease"
+          ]
+        },
+        "consultationMode": {
+          "type": "string",
+          "enum": ["In-Person Hospital Visit", "Online Video Consultation"]
+        },
+        "hospitalId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "hospitalPhone": { "type": "string", "maxLength": 32 },
+        "hospitalAddress": { "type": "string", "maxLength": 240 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "appointmentDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "appointmentTime": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "consultationFeeINR": { "type": "number" },
+        "originalFeeINR": { "type": "number" },
+        "memberDiscountAmount": { "type": "number" },
+        "priorityApplied": { "type": "boolean" },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "successful", "failed", "refunded"] },
+        "paymentMethod": { "type": "string", "maxLength": 32 },
+        "transactionId": { "type": "string", "maxLength": 80 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "refundStatus": { "type": "string", "enum": ["none", "refunded"] },
+        "status": { "type": "string", "enum": ["confirmed", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "userId", "patientName", "patientEmail", "patientPhone", "patientConcernNote",
+        "doctorId", "doctorName", "doctorQualifications", "doctorRegistrationNo", "credentialsVerified",
+        "speciality", "consultationMode", "hospitalId", "hospitalName", "hospitalPhone", "hospitalAddress",
+        "district", "location", "appointmentDate", "appointmentTime", "consultationFeeINR",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "KeralaHospitalEntry": {
+      "title": "KeralaHospitalEntry",
+      "description": "Expandable Kerala hospital directory entry stored in Firestore for new verified or community-submitted hospitals across all 14 districts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "district": {
+          "type": "string",
+          "enum": [
+            "Thiruvananthapuram", "Kollam", "Pathanamthitta", "Alappuzha",
+            "Kottayam", "Idukki", "Ernakulam", "Thrissur",
+            "Palakkad", "Malappuram", "Kozhikode", "Wayanad",
+            "Kannur", "Kasaragod"
+          ]
+        },
+        "city": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "address": { "type": "string", "minLength": 4, "maxLength": 260 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "emergencyPhone": { "type": "string", "maxLength": 40 },
+        "websiteUrl": { "type": "string", "maxLength": 240 },
+        "email": { "type": "string", "maxLength": 120 },
+        "googleMapsUrl": { "type": "string", "maxLength": 320 },
+        "departments": { "type": "array" },
+        "ownershipType": { "type": "string", "enum": ["Public / Government", "Private", "Not Verified"] },
+        "imageUrl": { "type": "string", "maxLength": 320 },
+        "photoVerified": { "type": "boolean" },
+        "photoSource": { "type": "string", "maxLength": 120 },
+        "accreditation": { "type": "string", "maxLength": 160 },
+        "visitingHours": { "type": "string", "maxLength": 120 },
+        "detailsVerified": { "type": "boolean" },
+        "sourceDataset": { "type": "string", "maxLength": 100 },
+        "addedByUid": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "name", "district", "city", "address", "pincode", "phone", "emergencyPhone",
+        "googleMapsUrl", "departments", "ownershipType", "photoVerified", "accreditation",
+        "visitingHours", "detailsVerified", "sourceDataset", "addedByUid", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Service catalog with editable minimum prices and sub-services."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private customer profile, saved addresses, and theme/notification preferences."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Customer bookings with 6-stage live tracking, GPS coordinates, and transparent pricing."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Verified customer service reviews and star ratings."
+    },
+    "/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/Offer" },
+      "description": "Active promotional codes and discount rules."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Customer support inquiries and problem reports."
+    },
+    "/serviceAreas/{pincode}": {
+      "schema": { "$ref": "#/entities/ServiceArea" },
+      "description": "Admin-managed PIN code service coverage areas, supported services, and technician availability."
+    },
+    "/areaRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/AreaRequest" },
+      "description": "Customer Notify Me interest requests from unsupported PIN codes."
+    },
+    "/appliances/{applianceId}": {
+      "schema": { "$ref": "#/entities/Appliance" },
+      "description": "Customer-registered appliances for SERVEON Home Care and maintenance reminders."
+    },
+    "/paymentTransactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Payment transaction history and gateway verification records."
+    },
+    "/memberships/{userId}": {
+      "schema": { "$ref": "#/entities/Membership" },
+      "description": "Customer SERVEON PLUS membership plans and validity."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Global platform configuration for membership plans, payments, pricing rules, and reminder intervals."
+    },
+    "/technicians/{technicianId}": {
+      "schema": { "$ref": "#/entities/Technician" },
+      "description": "Admin-verified SERVEON technicians and service specializations."
+    },
+    "/warrantyCertificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/WarrantyCertificate" },
+      "description": "Admin-issued digital warranty certificates linked to completed service bookings."
+    },
+    "/doctorAppointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/DoctorAppointment" },
+      "description": "Private customer hospital doctor appointments booked via the AI Doctor Finder."
+    },
+    "/keralaHospitals/{hospitalId}": {
+      "schema": { "$ref": "#/entities/KeralaHospitalEntry" },
+      "description": "Expandable Kerala 14-district hospital directory records added or verified by admins and verified users."
+    }
+  }
+}
