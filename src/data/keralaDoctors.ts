@@ -1,11 +1,32 @@
 import type {
   ConsultationMode,
   DoctorAppointmentSlot,
+  HospitalCategory,
   KeralaHospital,
   MedicalSpeciality,
   VerifiedDoctor,
 } from '../types';
 import keralaHospitalsRaw from './keralaHospitalsDataset.json';
+
+export const HOSPITAL_CATEGORIES: HospitalCategory[] = [
+  'Government Hospital',
+  'Private Hospital',
+  'Multispeciality Hospital',
+  'Super Speciality Hospital',
+  'General Hospital',
+  'District Hospital',
+  'Taluk Hospital',
+  'Community Health Centre',
+  'Primary Health Centre',
+  'Family Health Centre',
+  'Medical College Hospital',
+  'Dental Hospital',
+  "Children's Hospital",
+  'Maternity Hospital',
+  'Specialty Hospital',
+  'Charitable & Trust Hospital',
+  'Cooperative Hospital',
+];
 
 export const KERALA_DISTRICTS: string[] = [
   'Thiruvananthapuram',
@@ -1433,6 +1454,116 @@ export const VERIFIED_KERALA_DOCTORS: VerifiedDoctor[] = [
 
 export function getHospitalById(hospitalId: string): KeralaHospital | undefined {
   return KERALA_HOSPITAL_MAP.get(hospitalId);
+}
+
+export function deriveHospitalCategories(
+  h: Pick<
+    KeralaHospital,
+    | 'name'
+    | 'accreditation'
+    | 'careType'
+    | 'facilities'
+    | 'rawSpecialties'
+    | 'sourceDataset'
+    | 'ownershipType'
+    | 'departments'
+    | 'primaryCategory'
+    | 'categories'
+  >
+): { primaryCategory: HospitalCategory; categories: HospitalCategory[] } {
+  if (h.categories && h.categories.length > 0 && h.primaryCategory) {
+    return { primaryCategory: h.primaryCategory, categories: h.categories };
+  }
+  const cats = new Set<HospitalCategory>(h.categories || []);
+  if (h.primaryCategory) cats.add(h.primaryCategory);
+  const text = `${h.name} ${h.accreditation || ''} ${h.careType || ''} ${h.facilities || ''} ${
+    h.rawSpecialties || ''
+  } ${h.sourceDataset || ''}`.toLowerCase();
+
+  const isGovNamed =
+    h.ownershipType === 'Public / Government' ||
+    /\b(government|govt\.?|district hospital|general hospital|taluk|community health|primary health|family health|chc|phc|fhc|regional cancer|malabar cancer|cochin cancer|sree chitra|mental health|women\s*&\s*children|sat hospital)\b/i.test(
+      text
+    );
+
+  if (isGovNamed && h.ownershipType !== 'Private') cats.add('Government Hospital');
+  if (h.ownershipType === 'Private') cats.add('Private Hospital');
+  if (/medical college|dental college|institute of medical sciences|sree chitra/i.test(text)) {
+    cats.add('Medical College Hospital');
+  }
+  if (/dental/i.test(text)) cats.add('Dental Hospital');
+  if (
+    /child|paediatric|pediatric|women\s*&\s*child|women and child|maternal and child|\bimch\b|\bsat\b/i.test(
+      text
+    )
+  ) {
+    cats.add("Children's Hospital");
+  }
+  if (/maternity|women|mother|gyno|gynae|obstetric|fertility|maternal|\bimch\b|\bsat\b/i.test(text)) {
+    cats.add('Maternity Hospital');
+  }
+  if (/district hospital/i.test(text)) cats.add('District Hospital');
+  if (/general hospital/i.test(text)) cats.add('General Hospital');
+  if (/taluk/i.test(text)) cats.add('Taluk Hospital');
+  if (/\bchc\b|community health cent/i.test(text)) cats.add('Community Health Centre');
+  if (/\bphc\b|primary health cent/i.test(text)) cats.add('Primary Health Centre');
+  if (/\bfhc\b|family health cent/i.test(text)) cats.add('Family Health Centre');
+  if (/co-?operative|cooperative|sahakarana|\bakg\b|\bems memorial\b/i.test(text)) {
+    cats.add('Cooperative Hospital');
+  }
+  if (
+    /trust|charitable|mission|seva|foundation|society|marthoma|caritas|bishop|mercy|ashram|st\.?\s*john|st\.?\s*joseph|st\.?\s*jude|st\.?\s*thomas|holy cross|sacred heart|mary immaculate|good shepherd|believers|lourdes|lisie|st\.?\s*james/i.test(
+      text
+    )
+  ) {
+    cats.add('Charitable & Trust Hospital');
+  }
+  if (
+    /super\s*special|medcity|quaternary|tertiary|cancer|cardiac|heart|neuro|nephro|kidney|sree chitra|amrita|aster|kims|rajagiri|lakeshore|baby memorial|medical trust/i.test(
+      text
+    )
+  ) {
+    cats.add('Super Speciality Hospital');
+  }
+  if (/multi\s*-?\s*special/i.test(text) || (h.departments && h.departments.length >= 4)) {
+    cats.add('Multispeciality Hospital');
+  }
+  if (
+    /eye|ophthalm|dental|cancer|cardiac|heart|kidney|renal|ortho|ent|skin|mental|psychiat|ayurved|homeo|chest|tb|leprosy|maternity|children|women|fertility|urology/i.test(
+      text
+    )
+  ) {
+    cats.add('Specialty Hospital');
+  }
+
+  const priority: HospitalCategory[] = [
+    'Dental Hospital',
+    'Medical College Hospital',
+    'Family Health Centre',
+    'Primary Health Centre',
+    'Community Health Centre',
+    'Taluk Hospital',
+    'District Hospital',
+    'General Hospital',
+    "Children's Hospital",
+    'Maternity Hospital',
+    'Cooperative Hospital',
+    'Charitable & Trust Hospital',
+    'Super Speciality Hospital',
+    'Specialty Hospital',
+    'Multispeciality Hospital',
+    'Government Hospital',
+    'Private Hospital',
+  ];
+  const ordered = priority.filter((c) => cats.has(c));
+  const primaryCategory =
+    h.primaryCategory ||
+    ordered[0] ||
+    (h.ownershipType === 'Public / Government' ? 'Government Hospital' : 'Private Hospital');
+  return {
+    primaryCategory,
+    categories: ordered.length > 0 ? ordered : [primaryCategory],
+  };
 }
 
 export function buildDoctorSlots(

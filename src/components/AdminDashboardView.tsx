@@ -1,59 +1,43 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Ambulance,
   ArrowLeft,
   BadgeIndianRupee,
-  BellRing,
-  Briefcase,
+  Building2,
   Check,
   CreditCard,
-  Crown,
-  HeartPulse,
-  MapPin,
-  Navigation,
-  Phone,
+  Download,
+  FileCheck2,
+  Pill,
   Plus,
   RefreshCcw,
   RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Trash2,
-  UserCheck,
   Users,
-  Wrench,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { KERALA_DISTRICTS } from '../data/keralaDoctors';
 import {
-  APPLIANCE_CATEGORY_META,
-  DEFAULT_HEALTH_CHECKUP_PACKAGES,
-  PAYMENT_METHOD_META,
-} from '../data/catalog';
+  MEDICINE_CATEGORIES,
+  ORDER_STAGE_STEPS,
+} from '../data/pharmacyCatalog';
 import { useServeon } from '../context/ServeonContext';
 import type {
-  AppConfigData,
-  AreaRequestStatus,
-  BookingStatus,
-  CategoryGroup,
-  HealthCheckupPackageConfig,
-  MembershipPlanConfig,
+  AmbulanceService,
+  AmbulanceServiceType,
+  DeliveryTierId,
+  MedicineCategory,
+  MedicineItem,
+  MedicineOrderStage,
   PaymentMethodId,
   PaymentTransaction,
-  PaymentTxStatus,
-  ServiceArea,
-  ServiceItem,
-  TechnicianAvailabilityStatus,
-  TechnicianProfile,
+  VerifiedPharmacy,
 } from '../types';
-import { daysUntilIso, formatINR } from '../utils/feedback';
-import {
-  INDIA_STATES_AND_UTS,
-  getDistrictsForStateName,
-  validateIndianPincode,
-} from '../utils/indiaLocations';
-import { LiveTrackingMap } from './LiveTrackingMap';
-import { SearchableGlassSelect } from './SearchableGlassSelect';
+import { formatINR } from '../utils/feedback';
+import { BrandLogo } from './BrandLogo';
 
 interface AdminDashboardViewProps {
   onBack: () => void;
@@ -61,1106 +45,612 @@ interface AdminDashboardViewProps {
 
 type AdminTab =
   | 'overview'
-  | 'bookings'
-  | 'areas'
-  | 'technicians'
-  | 'homecare'
-  | 'plus_payments'
-  | 'pricing'
-  | 'customers';
+  | 'rx_orders'
+  | 'medicines'
+  | 'pharmacies'
+  | 'emergency'
+  | 'payments'
+  | 'config';
 
-const STATUS_OPTIONS: BookingStatus[] = [
-  'received',
-  'assigned',
-  'on_the_way',
-  'arrived',
-  'started',
-  'completed',
+const AMBULANCE_TYPES: AmbulanceServiceType[] = [
+  '108 Emergency',
+  'Hospital Casualty',
+  'ALS Cardiac Ambulance',
+  'BLS Ambulance',
+  'Private ICU Ambulance',
+];
+
+const ALL_STAGE_OPTIONS: MedicineOrderStage[] = [
+  'order_received',
+  'pharmacy_reviewing',
+  'approved_and_packed',
+  'out_for_delivery',
+  'delivered',
   'cancelled',
+  'rejected',
 ];
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }) => {
   const {
     isAdmin,
     user,
-    services,
-    bookings,
-    technicians,
-    allCustomers,
-    serviceAreas,
-    areaRequests,
-    appliances,
+    signInWithGoogle,
+    pharmacies,
+    medicines,
+    medicineOrders,
+    ambulanceServices,
+    allKeralaHospitals,
+    doctorAppointments,
     paymentTransactions,
     allMemberships,
+    allCustomers,
     appConfig,
-    signInWithGoogle,
-    adminUpdateBooking,
-    adminSaveTechnician,
-    adminToggleTechnicianVerified,
-    adminDeleteTechnician,
-    adminSaveService,
-    adminDeleteService,
-    adminSeedCatalog,
-    adminSaveServiceArea,
-    adminDeleteServiceArea,
-    adminSeedStarterServiceAreas,
-    adminUpdateAreaRequestStatus,
-    adminDeleteAreaRequest,
+    adminSeedPharmacyCatalog,
+    adminSavePharmacy,
+    adminDeletePharmacy,
+    adminSaveMedicine,
+    adminDeleteMedicine,
+    adminReviewPrescription,
+    adminUpdateMedicineOrderStage,
+    adminSaveAmbulanceService,
+    adminDeleteAmbulanceService,
+    adminVerifyKeralaHospital,
     adminProcessRefund,
     adminSaveAppConfig,
+    downloadJsonBackup,
     showToast,
     playTap,
   } = useServeon();
 
   const [tab, setTab] = useState<AdminTab>('overview');
-  const [editingService, setEditingService] = useState<ServiceItem | null>(null);
-  const [newServiceOpen, setNewServiceOpen] = useState(false);
 
-  // New Service form state
-  const [newName, setNewName] = useState('');
-  const [newGroup, setNewGroup] = useState<CategoryGroup>('appliance');
-  const [newTagline, setNewTagline] = useState('');
-  const [newPrice, setNewPrice] = useState('399');
-  const [newSubName, setNewSubName] = useState('');
-
-  // Inline booking technician / extra charge / warranty / parts editor state
-  const [techDrafts, setTechDrafts] = useState<
-    Record<
-      string,
-      {
-        name: string;
-        phone: string;
-        photoUrl: string;
-        extra: string;
-        parts: string;
-        warranty: string;
-        invoice: string;
-      }
-    >
+  // Pharmacist Rx Review inputs keyed by orderId
+  const [rxInputs, setRxInputs] = useState<
+    Record<string, { name: string; license: string; note: string }>
   >({});
-  const [expandedGpsBookingId, setExpandedGpsBookingId] = useState<string | null>(null);
 
-  // Location filters for Admin Bookings tab
-  const [filterState, setFilterState] = useState('');
-  const [filterDistrict, setFilterDistrict] = useState('');
-  const [locationQuery, setLocationQuery] = useState('');
+  // Medicine Editor State
+  const [medSearch, setMedSearch] = useState('');
+  const [medFormOpen, setMedFormOpen] = useState(false);
+  const [editingMedId, setEditingMedId] = useState<string | null>(null);
+  const [medName, setMedName] = useState('');
+  const [medComposition, setMedComposition] = useState('');
+  const [medManufacturer, setMedManufacturer] = useState('');
+  const [medPackSize, setMedPackSize] = useState('');
+  const [medCategory, setMedCategory] = useState<MedicineCategory>('Fever & Pain Relief');
+  const [medPharmacyId, setMedPharmacyId] = useState(pharmacies[0]?.id || '');
+  const [medMrp, setMedMrp] = useState('34');
+  const [medSellingPrice, setMedSellingPrice] = useState('31');
+  const [medStockQty, setMedStockQty] = useState('50');
+  const [medRxRequired, setMedRxRequired] = useState(false);
+  const [medProductType, setMedProductType] = useState('Tablet');
+  const [medStrength, setMedStrength] = useState('');
+  const [medUsedFor, setMedUsedFor] = useState('');
+  const [medWarnings, setMedWarnings] = useState('');
+  const [medDescription, setMedDescription] = useState('');
+  const [medUsageNote, setMedUsageNote] = useState('');
+  const [medImageUrl, setMedImageUrl] = useState('');
+  const [medImageSource, setMedImageSource] = useState('');
 
-  // Service Areas CRUD state
-  const [areaPincode, setAreaPincode] = useState('');
-  const [areaState, setAreaState] = useState('Karnataka');
-  const [areaDistrict, setAreaDistrict] = useState('Bangalore Urban');
-  const [areaCity, setAreaCity] = useState('Bengaluru');
-  const [areaLocality, setAreaLocality] = useState('');
-  const [areaTechStatus, setAreaTechStatus] =
-    useState<TechnicianAvailabilityStatus>('available');
-  const [areaTechCount, setAreaTechCount] = useState('8');
-  const [areaActive, setAreaActive] = useState(true);
-  const [areaSupportedIds, setAreaSupportedIds] = useState<string[]>(() =>
-    services.map((s) => s.id)
+  // Pharmacy Editor State
+  const [pharmFormOpen, setPharmFormOpen] = useState(false);
+  const [editingPharmId, setEditingPharmId] = useState<string | null>(null);
+  const [pharmName, setPharmName] = useState('');
+  const [pharmLicense, setPharmLicense] = useState('');
+  const [pharmDistrict, setPharmDistrict] = useState('Ernakulam');
+  const [pharmCity, setPharmCity] = useState('');
+  const [pharmAddress, setPharmAddress] = useState('');
+  const [pharmPincode, setPharmPincode] = useState('682011');
+  const [pharmPhone, setPharmPhone] = useState('');
+  const [pharmHours, setPharmHours] = useState('08:00 AM – 10:00 PM');
+  const [pharmSource, setPharmSource] = useState('Kerala Drugs Control Dept Register');
+  const [pharmVerified, setPharmVerified] = useState(true);
+
+  // Ambulance Editor State
+  const [ambFormOpen, setAmbFormOpen] = useState(false);
+  const [ambName, setAmbName] = useState('');
+  const [ambDistrict, setAmbDistrict] = useState('Ernakulam');
+  const [ambCity, setAmbCity] = useState('');
+  const [ambAddress, setAmbAddress] = useState('');
+  const [ambPhone, setAmbPhone] = useState('');
+  const [ambType, setAmbType] = useState<AmbulanceServiceType>('Hospital Casualty');
+  const [ambSource, setAmbSource] = useState('Kerala Health Services / Official Emergency Desk');
+
+  // Hospital Quick Verifier Search
+  const [hospSearch, setHospSearch] = useState('');
+  const [hospVerifySource, setHospVerifySource] = useState(
+    'Kerala DHS / Clinical Establishment Register'
   );
-  const [savingArea, setSavingArea] = useState(false);
 
-  // Service Provider / Technician CRUD state
-  const [techId, setTechId] = useState<string>('');
-  const [techName, setTechName] = useState('');
-  const [techEmail, setTechEmail] = useState('');
-  const [techPhone, setTechPhone] = useState('');
-  const [techPhotoUrl, setTechPhotoUrl] = useState('');
-  const [techSpec, setTechSpec] = useState('AC, Refrigerator & Appliance Care');
-  const [techQual, setTechQual] = useState('ITI Certified Technician');
-  const [techExp, setTechExp] = useState('5');
-  const [techState, setTechState] = useState('Kerala');
-  const [techDistrict, setTechDistrict] = useState('Ernakulam');
-  const [techCity, setTechCity] = useState('Kochi');
-  const [techPincode, setTechPincode] = useState('');
-  const [techAddress, setTechAddress] = useState('');
-  const [techCharge, setTechCharge] = useState('349');
-  const [techHours, setTechHours] = useState('08:30 AM – 08:00 PM');
-  const [techAllowsPlus, setTechAllowsPlus] = useState(true);
-  const [techVerified, setTechVerified] = useState(true);
-  const [techAvailability, setTechAvailability] =
-    useState<'available' | 'on_job' | 'offline'>('available');
-  const [techServiceIds, setTechServiceIds] = useState<string[]>([
-    'air-conditioner',
-    'refrigerator',
-    'washing-machine',
-  ]);
-  const [savingTech, setSavingTech] = useState(false);
-  const [techFilterState, setTechFilterState] = useState('');
-  const [techFilterVerified, setTechFilterVerified] = useState<
-    'all' | 'pending' | 'verified'
-  >('all');
+  // Delivery & Payment Config State
+  const [cfgEconomyFee, setCfgEconomyFee] = useState(
+    String(appConfig.deliveryFees?.economy ?? 15)
+  );
+  const [cfgStandardFee, setCfgStandardFee] = useState(
+    String(appConfig.deliveryFees?.standard ?? 25)
+  );
+  const [cfgExpressFee, setCfgExpressFee] = useState(
+    String(appConfig.deliveryFees?.express ?? 39)
+  );
+  const [cfgFreeThreshold, setCfgFreeThreshold] = useState(
+    String(appConfig.freeDeliveryThresholdINR ?? 499)
+  );
+  const [cfgCodEnabled, setCfgCodEnabled] = useState(appConfig.cashOnDeliveryEnabled);
 
-  // Payment Transactions filter state
-  const [txStatusFilter, setTxStatusFilter] = useState<'all' | PaymentTxStatus>('all');
-  const [txPurposeFilter, setTxPurposeFilter] = useState<
-    'all' | 'booking' | 'doctor_appointment' | 'membership'
-  >('all');
-
-  // AppConfig editable draft (PLUS plans, Health Packages, Payment methods, Reminder intervals)
-  const [configDraft, setConfigDraft] = useState<Omit<AppConfigData, 'updatedAt'>>(() => ({
-    id: appConfig.id || 'global',
-    membershipPlans: appConfig.membershipPlans,
-    enabledPaymentMethods: appConfig.enabledPaymentMethods,
-    cashAfterServiceEnabled: appConfig.cashAfterServiceEnabled,
-    reminderIntervalsDays: { ...appConfig.reminderIntervalsDays },
-    pricingRules: appConfig.pricingRules,
-    healthCheckupPackages:
-      appConfig.healthCheckupPackages && appConfig.healthCheckupPackages.length > 0
-        ? appConfig.healthCheckupPackages
-        : DEFAULT_HEALTH_CHECKUP_PACKAGES,
-  }));
-  const [savingConfig, setSavingConfig] = useState(false);
-
-  // Refund modal state
-  const [refundTarget, setRefundTarget] = useState<PaymentTransaction | null>(null);
+  // Refund Prompt Modal
+  const [refundTx, setRefundTx] = useState<PaymentTransaction | null>(null);
   const [refundAmount, setRefundAmount] = useState('');
-  const [refundReason, setRefundReason] = useState('');
-  const [processingRefund, setProcessingRefund] = useState(false);
-
-  useEffect(() => {
-    setConfigDraft({
-      id: appConfig.id || 'global',
-      membershipPlans: appConfig.membershipPlans.map((p) => ({
-        ...p,
-        benefits: [...p.benefits],
-      })),
-      enabledPaymentMethods: [...appConfig.enabledPaymentMethods],
-      cashAfterServiceEnabled: appConfig.cashAfterServiceEnabled,
-      reminderIntervalsDays: { ...appConfig.reminderIntervalsDays },
-      pricingRules: appConfig.pricingRules,
-      healthCheckupPackages: (
-        appConfig.healthCheckupPackages && appConfig.healthCheckupPackages.length > 0
-          ? appConfig.healthCheckupPackages
-          : DEFAULT_HEALTH_CHECKUP_PACKAGES
-      ).map((pkg) => ({ ...pkg, testsIncluded: [...pkg.testsIncluded] })),
-    });
-  }, [appConfig]);
-
-  const stateFilterOptions = useMemo(
-    () => [
-      { value: '', label: 'All States & UTs', meta: '36 regions' },
-      ...INDIA_STATES_AND_UTS.map((s) => ({
-        value: s.name,
-        label: s.name,
-        meta: s.kind,
-      })),
-    ],
-    []
-  );
-
-  const areaStateOptions = useMemo(
-    () =>
-      INDIA_STATES_AND_UTS.map((s) => ({
-        value: s.name,
-        label: s.name,
-        meta: s.kind,
-      })),
-    []
-  );
-
-  const districtFilterOptions = useMemo(() => {
-    if (!filterState) return [];
-    return [
-      { value: '', label: `All Districts in ${filterState}` },
-      ...getDistrictsForStateName(filterState).map((d) => ({
-        value: d,
-        label: d,
-      })),
-    ];
-  }, [filterState]);
-
-  const areaDistrictOptions = useMemo(() => {
-    if (!areaState) return [];
-    return getDistrictsForStateName(areaState).map((d) => ({
-      value: d,
-      label: d,
-    }));
-  }, [areaState]);
-
-  const techDistrictOptions = useMemo(() => {
-    if (!techState) return [];
-    return getDistrictsForStateName(techState).map((d) => ({
-      value: d,
-      label: d,
-    }));
-  }, [techState]);
-
-  const filteredTechnicians = useMemo(() => {
-    return technicians.filter((t) => {
-      if (techFilterState && (t.state || '').toLowerCase() !== techFilterState.toLowerCase()) {
-        return false;
-      }
-      if (techFilterVerified === 'pending' && t.verifiedByAdmin) return false;
-      if (techFilterVerified === 'verified' && !t.verifiedByAdmin) return false;
-      return true;
-    });
-  }, [technicians, techFilterState, techFilterVerified]);
-
-  const filteredTransactions = useMemo(() => {
-    return paymentTransactions.filter((tx) => {
-      if (txStatusFilter !== 'all' && tx.status !== txStatusFilter) return false;
-      if (txPurposeFilter !== 'all' && tx.purpose !== txPurposeFilter) return false;
-      return true;
-    });
-  }, [paymentTransactions, txStatusFilter, txPurposeFilter]);
-
-  const filteredBookings = useMemo(() => {
-    const q = locationQuery.trim().toLowerCase();
-    return bookings.filter((b) => {
-      if (filterState && (b.state || '').toLowerCase() !== filterState.toLowerCase()) {
-        return false;
-      }
-      if (filterDistrict && (b.district || '').toLowerCase() !== filterDistrict.toLowerCase()) {
-        return false;
-      }
-      if (q) {
-        const haystack = [
-          b.id,
-          b.invoiceNumber,
-          b.customerName,
-          b.customerPhone,
-          b.addressLine,
-          b.city,
-          b.district,
-          b.state,
-          b.pincode,
-          b.landmark,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [bookings, filterState, filterDistrict, locationQuery]);
+  const [refundReason, setRefundReason] = useState('Order cancelled before dispatch');
 
   const stats = useMemo(() => {
-    const activeCount = bookings.filter(
-      (b) => !['completed', 'cancelled'].includes(b.status)
+    const pendingRx = medicineOrders.filter(
+      (o) =>
+        o.prescriptionRequired &&
+        o.pharmacistReviewStatus === 'pending_review' &&
+        o.status !== 'cancelled'
     ).length;
-    const completedCount = bookings.filter((b) => b.status === 'completed').length;
-    const cancelledCount = bookings.filter((b) => b.status === 'cancelled').length;
-    const bookingRevenue = bookings
-      .filter((b) => b.status !== 'cancelled')
-      .reduce((acc, b) => acc + (b.estimatedTotal || 0), 0);
-
-    const onlineCollected = paymentTransactions
-      .filter(
-        (t) =>
-          t.status === 'successful' &&
-          (t.purpose === 'booking' || t.purpose === 'doctor_appointment')
-      )
-      .reduce((acc, t) => acc + (t.finalAmount || 0), 0);
-    const membershipRevenue = paymentTransactions
-      .filter((t) => t.status === 'successful' && t.purpose === 'membership')
-      .reduce((acc, t) => acc + (t.finalAmount || 0), 0);
-    const refundsTotal = paymentTransactions
-      .filter((t) => t.status === 'refunded')
-      .reduce((acc, t) => acc + (t.refundAmount || 0), 0);
-
+    const paidRevenue = paymentTransactions
+      .filter((t) => t.status === 'successful')
+      .reduce((sum, t) => sum + t.finalAmount, 0);
     return {
-      totalBookings: bookings.length,
-      activeCount,
-      completedCount,
-      cancelledCount,
-      bookingRevenue,
-      onlineCollected,
-      membershipRevenue,
-      refundsTotal,
+      totalOrders: medicineOrders.length,
+      pendingRx,
+      verifiedPharmacies: pharmacies.filter((p) => p.isVerified).length,
+      totalMedicines: medicines.length,
+      paidRevenue,
+      verifiedHospitals: allKeralaHospitals.filter((h) => h.detailsVerified).length,
     };
-  }, [bookings, paymentTransactions]);
+  }, [medicineOrders, paymentTransactions, pharmacies, medicines, allKeralaHospitals]);
 
-  const requireAdminGuard = () => {
-    if (!isAdmin) {
-      showToast('Sign in with the verified Admin account to publish live changes.');
-      return false;
-    }
-    return true;
-  };
+  const filteredHospitals = useMemo(() => {
+    const q = hospSearch.trim().toLowerCase();
+    const list = q
+      ? allKeralaHospitals.filter(
+          (h) =>
+            h.name.toLowerCase().includes(q) ||
+            h.district.toLowerCase().includes(q) ||
+            h.city.toLowerCase().includes(q)
+        )
+      : allKeralaHospitals;
+    return list.slice(0, 20);
+  }, [allKeralaHospitals, hospSearch]);
 
-  const handleSaveEditedService = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingService || !requireAdminGuard()) return;
-    const minSub = Math.min(
-      ...editingService.subServices.map((s) => Number(s.startingPrice) || 0)
+  if (!user || !isAdmin) {
+    return (
+      <div className="liquid-glass-strong rounded-[28px] p-8 text-center space-y-4">
+        <ShieldAlert className="w-12 h-12 mx-auto text-amber-500" />
+        <h2 className="font-display text-2xl font-bold">Admin &amp; Pharmacist Access Required</h2>
+        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
+          Sign in with the verified MEDICARE PLUS administrator account to review prescriptions, manage verified pharmacies, update legal MRP stock, and verify hospitals.
+        </p>
+        <div className="flex justify-center gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="px-5 py-2.5 rounded-2xl bg-white/65 dark:bg-white/10 text-xs font-semibold"
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={() => void signInWithGoogle()}
+            className="liquid-glass-button text-white px-5 py-2.5 rounded-2xl text-xs font-semibold"
+          >
+            Sign in with Google
+          </button>
+        </div>
+      </div>
     );
-    await adminSaveService({
-      ...editingService,
-      startingPrice: Number(editingService.startingPrice) || minSub,
-    });
-    setEditingService(null);
+  }
+
+  const startNewMedicine = () => {
+    setEditingMedId(null);
+    setMedName('');
+    setMedComposition('');
+    setMedManufacturer('');
+    setMedPackSize('Strip of 10 Tablets');
+    setMedCategory('Fever & Pain Relief');
+    setMedPharmacyId(pharmacies[0]?.id || '');
+    setMedMrp('');
+    setMedSellingPrice('');
+    setMedStockQty('40');
+    setMedRxRequired(false);
+    setMedProductType('Tablet');
+    setMedStrength('');
+    setMedUsedFor('');
+    setMedWarnings('');
+    setMedDescription('');
+    setMedUsageNote('');
+    setMedImageUrl('');
+    setMedImageSource('');
+    setMedFormOpen(true);
   };
 
-  const handleCreateService = async (e: React.FormEvent) => {
+  const startEditMedicine = (m: MedicineItem) => {
+    setEditingMedId(m.id);
+    setMedName(m.name);
+    setMedComposition(m.genericComposition);
+    setMedManufacturer(m.manufacturer);
+    setMedPackSize(m.packSize);
+    setMedCategory(m.category);
+    setMedPharmacyId(m.pharmacyId);
+    setMedMrp(String(m.mrp));
+    setMedSellingPrice(String(m.sellingPrice));
+    setMedStockQty(String(m.stockQty));
+    setMedRxRequired(m.prescriptionRequired);
+    setMedProductType(m.productType || 'Tablet');
+    setMedStrength(m.strength || '');
+    setMedUsedFor(m.usedFor || '');
+    setMedWarnings(m.warnings || '');
+    setMedDescription(m.description);
+    setMedUsageNote(m.usageNote);
+    setMedImageUrl(m.imageUrl);
+    setMedImageSource(m.imageSource || '');
+    setMedFormOpen(true);
+  };
+
+  const handleSaveMedicine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!requireAdminGuard()) return;
-    const cleanName = newName.trim();
-    if (cleanName.length < 2) return;
-    const id = cleanName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
-    const priceNum = Math.max(99, Number(newPrice) || 399);
-    const item: ServiceItem = {
-      id: id || `srv-${Date.now()}`,
-      name: cleanName,
-      categoryGroup: newGroup,
-      tagline: newTagline.trim() || `Professional ${cleanName} doorstep service`,
-      description: `Verified ${cleanName} installation, inspection, and care at transparent minimum rates.`,
-      imageUrl: '/assets/aistudio/FAN_a6aa263c.jpg',
-      startingPrice: priceNum,
-      rating: 4.9,
-      reviewCount: 12,
-      durationEstimate: '45–60 mins',
+    const mrpVal = Number(medMrp);
+    const sellVal = Number(medSellingPrice || medMrp);
+    const stockVal = Math.max(0, Math.floor(Number(medStockQty) || 0));
+    const pharmacy = pharmacies.find((p) => p.id === medPharmacyId);
+    if (!pharmacy) {
+      showToast('Select a verified licensed pharmacy first.');
+      return;
+    }
+    if (!Number.isFinite(mrpVal) || mrpVal <= 0) {
+      showToast('Enter a valid positive legal MRP.');
+      return;
+    }
+    if (!Number.isFinite(sellVal) || sellVal <= 0 || sellVal > mrpVal) {
+      showToast('Selling price must be greater than ₹0 and cannot exceed legal MRP.');
+      return;
+    }
+    const id =
+      editingMedId ||
+      `med-${medName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28)}-${Date.now().toString().slice(-4)}`;
+    await adminSaveMedicine({
+      id,
+      pharmacyId: pharmacy.id,
+      pharmacyName: pharmacy.name,
+      pharmacyLicenseNo: pharmacy.drugLicenseNo,
+      name: medName.trim(),
+      genericComposition: medComposition.trim(),
+      manufacturer: medManufacturer.trim(),
+      packSize: medPackSize.trim(),
+      category: medCategory,
+      productType: medProductType.trim() || undefined,
+      strength: medStrength.trim() || undefined,
+      usedFor: medUsedFor.trim() || undefined,
+      warnings: medWarnings.trim() || undefined,
+      description: medDescription.trim() || `${medName.trim()} (${medComposition.trim()})`,
+      usageNote:
+        medUsageNote.trim() ||
+        (medRxRequired
+          ? 'Dispensed only against a valid doctor prescription.'
+          : 'Follow label instructions or doctor advice.'),
+      imageUrl: medImageUrl.trim(),
+      imageSource: medImageSource.trim() || undefined,
+      mrp: mrpVal,
+      sellingPrice: sellVal,
+      stockQty: stockVal,
+      inStock: stockVal > 0,
+      prescriptionRequired: medRxRequired,
       isActive: true,
-      subServices: [
-        {
-          id: `${id}-base`,
-          name: newSubName.trim() || `${cleanName} inspection & service`,
-          startingPrice: priceNum,
-          duration: '60 mins',
-          description: 'Standard doorstep inspection and service visit.',
-        },
-      ],
-    };
-    await adminSaveService(item);
-    setNewServiceOpen(false);
-    setNewName('');
-    setNewTagline('');
-    setNewSubName('');
-  };
-
-  const handleSaveServiceArea = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!requireAdminGuard()) return;
-    const pin = areaPincode.replace(/\D/g, '').slice(0, 6);
-    if (!validateIndianPincode(pin)) {
-      showToast('Enter a valid 6-digit Indian PIN code (starting 1–9).');
-      return;
-    }
-    const stateObj = INDIA_STATES_AND_UTS.find((s) => s.name === areaState);
-    if (!stateObj || !areaDistrict.trim() || !areaCity.trim()) {
-      showToast('Select State, District, and enter City/Town.');
-      return;
-    }
-    setSavingArea(true);
-    try {
-      await adminSaveServiceArea({
-        pincode: pin,
-        state: areaState,
-        stateCode: stateObj.code,
-        district: areaDistrict,
-        city: areaCity.trim(),
-        locality: areaLocality.trim() || areaCity.trim(),
-        supportedServiceIds: areaSupportedIds,
-        isActive: areaActive,
-        technicianStatus: areaTechStatus,
-        technicianCount: Math.max(0, Number(areaTechCount) || 0),
-      });
-      setAreaPincode('');
-      setAreaLocality('');
-    } finally {
-      setSavingArea(false);
-    }
-  };
-
-  const handleEditExistingArea = (area: ServiceArea) => {
-    playTap();
-    setAreaPincode(area.pincode);
-    setAreaState(area.state);
-    setAreaDistrict(area.district);
-    setAreaCity(area.city);
-    setAreaLocality(area.locality);
-    setAreaTechStatus(area.technicianStatus);
-    setAreaTechCount(String(area.technicianCount));
-    setAreaActive(area.isActive);
-    setAreaSupportedIds(area.supportedServiceIds);
-  };
-
-  const resetTechForm = () => {
-    setTechId('');
-    setTechName('');
-    setTechEmail('');
-    setTechPhone('');
-    setTechPhotoUrl('');
-    setTechSpec('AC, Refrigerator & Appliance Care');
-    setTechQual('ITI Certified Technician');
-    setTechExp('5');
-    setTechPincode('');
-    setTechAddress('');
-    setTechCharge('349');
-    setTechHours('08:30 AM – 08:00 PM');
-    setTechAllowsPlus(true);
-    setTechVerified(true);
-    setTechAvailability('available');
-  };
-
-  const handleSaveTechnician = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!requireAdminGuard()) return;
-    const cleanPin = techPincode.replace(/\D/g, '').slice(0, 6);
-    if (!validateIndianPincode(cleanPin)) {
-      showToast('Enter a valid 6-digit Indian PIN code for the provider.');
-      return;
-    }
-    if (!techName.trim() || !techEmail.trim() || !techPhone.trim()) {
-      showToast('Provider name, email, and phone are required.');
-      return;
-    }
-    setSavingTech(true);
-    try {
-      await adminSaveTechnician({
-        id: techId || undefined,
-        fullName: techName.trim(),
-        email: techEmail.trim(),
-        phone: techPhone.trim(),
-        photoUrl: techPhotoUrl.trim(),
-        specialisation: techSpec.trim() || 'Home Appliance Care',
-        serviceIds: techServiceIds.length > 0 ? techServiceIds : services.map((s) => s.id),
-        yearsExperience: Math.max(0, Number(techExp) || 1),
-        verifiedByAdmin: techVerified,
-        qualifications: techQual.trim() || 'Certified Technician',
-        rating: 4.9,
-        completedCount: 0,
-        serviceAreaPincodes: [cleanPin],
-        state: techState,
-        district: techDistrict,
-        city: techCity.trim() || techDistrict,
-        pincode: cleanPin,
-        address: techAddress.trim() || `${techCity}, ${techDistrict}, ${techState}`,
-        baseChargeINR: Math.max(99, Number(techCharge) || 349),
-        workingHours: techHours.trim() || '08:30 AM – 08:00 PM',
-        allowsMemberDiscount: techAllowsPlus,
-        availabilityStatus: techAvailability,
-      });
-      resetTechForm();
-    } finally {
-      setSavingTech(false);
-    }
-  };
-
-  const handleEditTechnician = (t: TechnicianProfile) => {
-    playTap();
-    setTechId(t.id);
-    setTechName(t.fullName);
-    setTechEmail(t.email);
-    setTechPhone(t.phone);
-    setTechPhotoUrl(t.photoUrl || '');
-    setTechSpec(t.specialisation);
-    setTechQual(t.qualifications);
-    setTechExp(String(t.yearsExperience));
-    setTechState(t.state || 'Kerala');
-    setTechDistrict(t.district || 'Ernakulam');
-    setTechCity(t.city || '');
-    setTechPincode(t.pincode || t.serviceAreaPincodes[0] || '');
-    setTechAddress(t.address || '');
-    setTechCharge(String(t.baseChargeINR ?? 349));
-    setTechHours(t.workingHours || '08:30 AM – 08:00 PM');
-    setTechAllowsPlus(t.allowsMemberDiscount !== false);
-    setTechVerified(t.verifiedByAdmin);
-    setTechAvailability(t.availabilityStatus);
-    setTechServiceIds(t.serviceIds || []);
-  };
-
-  const handleSaveConfigDraft = async () => {
-    if (!requireAdminGuard()) return;
-    setSavingConfig(true);
-    try {
-      await adminSaveAppConfig(configDraft);
-    } finally {
-      setSavingConfig(false);
-    }
-  };
-
-  const handleUpdatePlanDraft = (
-    idx: number,
-    patch: Partial<MembershipPlanConfig>
-  ) => {
-    setConfigDraft((prev) => {
-      const plans = [...prev.membershipPlans];
-      plans[idx] = { ...plans[idx], ...patch };
-      return { ...prev, membershipPlans: plans };
     });
+    setMedFormOpen(false);
   };
 
-  const handleUpdateHealthPackageDraft = (
-    idx: number,
-    patch: Partial<HealthCheckupPackageConfig>
-  ) => {
-    setConfigDraft((prev) => {
-      const pkgs = [...(prev.healthCheckupPackages || DEFAULT_HEALTH_CHECKUP_PACKAGES)];
-      pkgs[idx] = { ...pkgs[idx], ...patch };
-      return { ...prev, healthCheckupPackages: pkgs };
-    });
-  };
-
-  const handleSubmitRefund = async (e: React.FormEvent) => {
+  const handleSavePharmacy = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!requireAdminGuard() || !refundTarget) return;
-    const amt = Math.min(
-      refundTarget.finalAmount,
-      Math.max(1, Number(refundAmount) || refundTarget.finalAmount)
-    );
-    setProcessingRefund(true);
-    try {
-      await adminProcessRefund(
-        refundTarget,
-        amt,
-        refundReason.trim() || 'Admin initiated refund'
-      );
-      setRefundTarget(null);
-      setRefundAmount('');
-      setRefundReason('');
-    } finally {
-      setProcessingRefund(false);
-    }
+    const id =
+      editingPharmId ||
+      `pharm-${pharmCity.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 18)}-${Date.now().toString().slice(-4)}`;
+    await adminSavePharmacy({
+      id,
+      name: pharmName.trim(),
+      drugLicenseNo: pharmLicense.trim(),
+      district: pharmDistrict,
+      city: pharmCity.trim(),
+      address: pharmAddress.trim(),
+      pincode: pharmPincode.trim(),
+      phone: pharmPhone.trim(),
+      operatingHours: pharmHours.trim(),
+      isVerified: pharmVerified,
+      verifiedBySource: pharmSource.trim(),
+      supportsCod: true,
+      supportsExpressDelivery: true,
+    });
+    setPharmFormOpen(false);
+  };
+
+  const handleSaveAmbulance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = `amb-${Date.now().toString().slice(-6)}`;
+    await adminSaveAmbulanceService({
+      id,
+      name: ambName.trim(),
+      district: ambDistrict,
+      city: ambCity.trim(),
+      address: ambAddress.trim(),
+      phone: ambPhone.trim(),
+      serviceType: ambType,
+      is24x7: true,
+      verified: true,
+      verificationSource: ambSource.trim(),
+    });
+    setAmbFormOpen(false);
+    setAmbName('');
+    setAmbPhone('');
+    setAmbAddress('');
+  };
+
+  const handleSaveDeliveryConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await adminSaveAppConfig({
+      id: 'default',
+      membershipPlans: appConfig.membershipPlans,
+      enabledPaymentMethods: appConfig.enabledPaymentMethods,
+      cashOnDeliveryEnabled: cfgCodEnabled,
+      freeDeliveryThresholdINR: Math.max(0, Number(cfgFreeThreshold) || 499),
+      deliveryFees: {
+        economy: Math.max(0, Number(cfgEconomyFee) || 15),
+        standard: Math.max(0, Number(cfgStandardFee) || 25),
+        express: Math.max(0, Number(cfgExpressFee) || 39),
+      } satisfies Record<DeliveryTierId, number>,
+      healthCheckupPackages: appConfig.healthCheckupPackages,
+    });
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25 }}
-      className="space-y-6 pb-8"
-    >
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+    <div className="space-y-5 pb-6">
+      {/* Header */}
+      <section className="liquid-glass-strong rounded-[28px] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => {
-              playTap();
-              onBack();
-            }}
-            className="min-h-[44px] px-3.5 rounded-2xl liquid-glass flex items-center gap-2 text-sm font-medium"
+            onClick={onBack}
+            aria-label="Back to account"
+            className="w-10 h-10 rounded-2xl bg-white/65 dark:bg-white/10 flex items-center justify-center"
           >
-            <ArrowLeft className="w-4 h-4" />
-            Account
+            <ArrowLeft className="w-5 h-5" />
           </button>
+          <BrandLogo size="sm" />
           <div>
-            <h1 className="font-display font-bold text-xl sm:text-2xl">
-              SERVEON Admin Console
+            <h1 className="font-display text-xl sm:text-2xl font-bold">
+              MEDICARE PLUS Admin &amp; Pharmacist Console
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Operations, live GPS dispatch, service areas, Home Care, PLUS &amp; payments
+              {user.email} · Prescription Compliance, Licensed Pharmacies &amp; Emergency Directory
             </p>
           </div>
         </div>
 
-        {isAdmin && (
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => void adminSeedCatalog()}
-            className="min-h-[42px] px-4 rounded-2xl bg-white/75 dark:bg-white/10 border border-black/5 dark:border-white/15 text-xs font-semibold"
+            onClick={() => void adminSeedPharmacyCatalog()}
+            className="px-3.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-semibold flex items-center gap-1.5"
           >
-            Sync Default Catalog
+            <RefreshCcw className="w-3.5 h-3.5" />
+            <span>Sync Starter Catalog</span>
           </button>
-        )}
-      </div>
-
-      {/* Verification Banner */}
-      {!isAdmin && (
-        <div className="liquid-glass rounded-3xl p-4 sm:p-5 border-amber-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <ShieldAlert className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-            <div className="space-y-0.5">
-              <p className="text-sm font-semibold">
-                {user
-                  ? `Signed in as ${user.email} (Customer role)`
-                  : 'Admin authentication required for live edits'}
-              </p>
-              <p className="text-xs text-slate-600 dark:text-slate-300">
-                Firestore security rules restrict live price edits, service area changes, refunds, and dispatch updates to the verified Admin account.
-              </p>
-            </div>
-          </div>
           <button
             type="button"
-            onClick={() => void signInWithGoogle()}
-            className="min-h-[44px] px-4 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shrink-0"
+            onClick={downloadJsonBackup}
+            className="px-3.5 py-2 rounded-xl bg-white/70 dark:bg-white/10 text-xs font-semibold flex items-center gap-1.5"
           >
-            Switch Account
+            <Download className="w-3.5 h-3.5" />
+            <span>JSON Backup</span>
           </button>
         </div>
-      )}
+      </section>
 
-      {isAdmin && (
-        <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/25 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-          <ShieldCheck className="w-4 h-4 shrink-0" />
-          Verified Admin session active ({user?.email}). All changes sync live to Firestore.
-        </div>
-      )}
-
-      {/* Admin Sub-Nav */}
-      <div className="liquid-glass rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
+      {/* Navigation Tabs */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
         {(
           [
-            { id: 'overview', label: 'Overview' },
-            { id: 'bookings', label: `Bookings (${bookings.length})` },
-            { id: 'areas', label: `Service Areas (${serviceAreas.length})` },
-            { id: 'technicians', label: `Providers (${technicians.length})` },
-            { id: 'homecare', label: `Home Care (${appliances.length})` },
-            { id: 'plus_payments', label: 'PLUS & Payments' },
-            { id: 'pricing', label: 'Services & Prices' },
-            { id: 'customers', label: `Customers (${allCustomers.length})` },
-          ] as { id: AdminTab; label: string }[]
-        ).map((t) => (
+            ['overview', 'Overview'],
+            ['rx_orders', `Rx & Orders (${stats.pendingRx} Pending)`],
+            ['medicines', `Medicines (${medicines.length})`],
+            ['pharmacies', `Pharmacies (${pharmacies.length})`],
+            ['emergency', 'Ambulances & Hospitals'],
+            ['payments', 'Payments & Refunds'],
+            ['config', 'Delivery & Config'],
+          ] as Array<[AdminTab, string]>
+        ).map(([id, label]) => (
           <button
-            key={t.id}
+            key={id}
             type="button"
             onClick={() => {
               playTap();
-              setTab(t.id);
+              setTab(id);
             }}
-            className={`min-h-[42px] px-2 rounded-xl text-xs font-medium transition-all whitespace-nowrap ${
-              tab === t.id
-                ? 'bg-white/90 dark:bg-white/15 text-slate-900 dark:text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300'
+            className={`shrink-0 px-3.5 py-2 rounded-2xl text-xs font-semibold transition-colors ${
+              tab === id
+                ? 'bg-sky-600 text-white'
+                : 'liquid-glass text-slate-700 dark:text-slate-200'
             }`}
           >
-            {t.label}
+            {label}
           </button>
         ))}
       </div>
 
-      {/* Overview Stats & Revenue Reports */}
+      {/* TAB: OVERVIEW */}
       {tab === 'overview' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="liquid-glass rounded-3xl p-5 space-y-1">
-              <BadgeIndianRupee className="w-5 h-5 text-emerald-500" />
-              <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
-                Booking Revenue
-              </p>
-              <p className="font-mono-num font-bold text-2xl">
-                {formatINR(stats.bookingRevenue)}
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Online settled: {formatINR(stats.onlineCollected)}
-              </p>
-            </div>
-            <div className="liquid-glass rounded-3xl p-5 space-y-1">
-              <Crown className="w-5 h-5 text-indigo-500" />
-              <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
-                PLUS Membership Revenue
-              </p>
-              <p className="font-mono-num font-bold text-2xl">
-                {formatINR(stats.membershipRevenue)}
-              </p>
-              <p className="text-[11px] text-slate-500">
-                {allMemberships.filter((m) => m.tier !== 'free' && m.status === 'active').length} paid members
-              </p>
-            </div>
-            <div className="liquid-glass rounded-3xl p-5 space-y-1">
-              <Briefcase className="w-5 h-5 text-sky-500" />
-              <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
-                Jobs Pipeline
-              </p>
-              <p className="font-mono-num font-bold text-2xl">
-                {stats.activeCount} active
-              </p>
-              <p className="text-[11px] text-slate-500">
-                {stats.completedCount} done · {stats.cancelledCount} cancelled
-              </p>
-            </div>
-            <div className="liquid-glass rounded-3xl p-5 space-y-1">
-              <RotateCcw className="w-5 h-5 text-amber-500" />
-              <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
-                Coverage &amp; Refunds
-              </p>
-              <p className="font-mono-num font-bold text-2xl">
-                {serviceAreas.filter((a) => a.isActive).length} PINs
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Refunds: {formatINR(stats.refundsTotal)} · Waitlist:{' '}
-                {areaRequests.filter((r) => r.status === 'waiting').length}
-              </p>
-            </div>
-          </div>
-
-          <div className="liquid-glass rounded-3xl p-5 space-y-3">
-            <h2 className="font-display font-bold text-lg">Recent Bookings Queue</h2>
-            {bookings.length > 0 ? (
-              <div className="divide-y divide-black/5 dark:divide-white/10">
-                {bookings.slice(0, 6).map((b) => (
-                  <div
-                    key={b.id}
-                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
-                  >
-                    <div>
-                      <p className="font-semibold">
-                        {b.subServiceName}{' '}
-                        <span className="font-mono-num text-xs text-sky-600 dark:text-sky-400">
-                          {b.id}
-                        </span>
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {b.customerName} · {b.customerPhone} ·{' '}
-                        {[b.city, b.district, b.state].filter(Boolean).join(', ')}
-                        {b.pincode ? ` (${b.pincode})` : ''} · {b.preferredDate}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-mono-num font-bold">
-                        {formatINR(b.estimatedTotal)}
-                      </p>
-                      <p className="text-xs capitalize text-slate-500">
-                        {b.status.replace(/_/g, ' ')}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {[
+            ['Medicine Orders', String(stats.totalOrders), Pill],
+            ['Pending Pharmacist Rx', String(stats.pendingRx), FileCheck2],
+            ['Verified Pharmacies', String(stats.verifiedPharmacies), Building2],
+            ['Active Medicines', String(stats.totalMedicines), ShieldCheck],
+            ['Verified Revenue (Real)', formatINR(stats.paidRevenue), BadgeIndianRupee],
+            ['Verified Hospitals', String(stats.verifiedHospitals), Ambulance],
+          ].map(([label, val, Icon]) => {
+            const Cmp = Icon as React.ComponentType<{ className?: string }>;
+            return (
+              <div key={String(label)} className="liquid-glass rounded-[24px] p-4 space-y-1.5">
+                <Cmp className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+                <p className="text-xs text-slate-500 dark:text-slate-400">{String(label)}</p>
+                <p className="font-display text-2xl font-bold font-mono-num">{String(val)}</p>
               </div>
-            ) : (
-              <p className="text-sm text-slate-500">No bookings recorded yet.</p>
-            )}
-          </div>
+            );
+          })}
         </div>
       )}
 
-      {/* Bookings Management + Live Technician Dispatch & GPS Broadcaster */}
-      {tab === 'bookings' && (
+      {/* TAB: RX REVIEW & 5-STAGE ORDERS */}
+      {tab === 'rx_orders' && (
         <div className="space-y-4">
-          <div className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                <span className="font-display font-semibold text-sm">
-                  Filter Bookings by India Location
-                </span>
-                <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-                  ({filteredBookings.length} of {bookings.length})
-                </span>
-              </div>
-              {(filterState || filterDistrict || locationQuery) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterState('');
-                    setFilterDistrict('');
-                    setLocationQuery('');
-                  }}
-                  className="text-xs font-semibold text-sky-600 dark:text-sky-400 min-h-[34px] px-2.5 rounded-xl hover:bg-sky-500/10"
-                >
-                  Clear Filters
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <SearchableGlassSelect
-                label="State / Union Territory"
-                placeholder="All States & UTs"
-                searchPlaceholder="Search state or UT..."
-                options={stateFilterOptions}
-                value={filterState}
-                onChange={(next) => {
-                  setFilterState(next);
-                  setFilterDistrict('');
-                }}
-              />
-
-              <SearchableGlassSelect
-                label="District"
-                placeholder={filterState ? 'All Districts' : 'Select a State first'}
-                searchPlaceholder="Search district..."
-                options={districtFilterOptions}
-                value={filterDistrict}
-                onChange={setFilterDistrict}
-                disabled={!filterState}
-              />
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block">
-                  Booking Location (City / PIN / Invoice)
-                </label>
-                <div className="flex items-center gap-2 min-h-[46px] px-3.5 rounded-2xl bg-white/65 dark:bg-white/10 border border-black/10 dark:border-white/15 backdrop-blur-md">
-                  <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
-                  <input
-                    type="text"
-                    value={locationQuery}
-                    onChange={(e) => setLocationQuery(e.target.value)}
-                    placeholder="City, PIN, invoice, customer..."
-                    className="w-full bg-transparent text-sm outline-none placeholder:text-slate-500 dark:placeholder:text-slate-400"
-                  />
-                  {locationQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setLocationQuery('')}
-                      aria-label="Clear location search"
-                      className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {filteredBookings.length === 0 ? (
-            <div className="liquid-glass rounded-3xl p-8 text-center text-sm text-slate-500">
-              {bookings.length === 0
-                ? 'No customer bookings in Firestore yet.'
-                : 'No bookings match the selected State, District, or location filter.'}
+          {medicineOrders.length === 0 ? (
+            <div className="liquid-glass rounded-[24px] p-8 text-center text-sm text-slate-500">
+              No medicine orders recorded yet.
             </div>
           ) : (
-            filteredBookings.map((b) => {
-              const draft = techDrafts[b.id] || {
-                name: b.technicianName || '',
-                phone: b.technicianPhone || '',
-                photoUrl: b.technicianPhotoUrl || '',
-                extra: String(b.additionalCharges || 0),
-                parts: b.partsReplaced || '',
-                warranty: b.warrantyInfo || '30-Day SERVEON Workmanship Warranty',
-                invoice: b.invoiceNumber || `INV-${b.id}`,
+            medicineOrders.map((order) => {
+              const rxState = rxInputs[order.id] || {
+                name: order.pharmacistName || 'Dr. Meera Nair, B.Pharm',
+                license: order.pharmacistLicenseNo || 'KSPC-44108',
+                note: order.pharmacistReviewNote || '',
               };
-              const isGpsExpanded = expandedGpsBookingId === b.id;
+              const setRxField = (patch: Partial<typeof rxState>) =>
+                setRxInputs((prev) => ({
+                  ...prev,
+                  [order.id]: { ...rxState, ...patch },
+                }));
+
               return (
-                <div key={b.id} className="liquid-glass rounded-3xl p-5 space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <p className="font-mono-num text-xs font-semibold text-sky-600 dark:text-sky-400">
-                        {b.id} · {b.invoiceNumber || `INV-${b.id}`}
+                <div
+                  key={order.id}
+                  className="liquid-glass rounded-[26px] p-5 space-y-3.5"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono-num text-xs font-bold text-sky-600">
+                        {order.id} · {order.customerName} ({order.customerPhone})
                       </p>
-                      <h3 className="font-display font-bold text-lg">
-                        {b.subServiceName}
-                      </h3>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700 dark:text-slate-200 font-medium">
-                        <span>{b.customerName}</span>
-                        <span className="font-mono-num flex items-center gap-1 text-slate-600 dark:text-slate-300">
-                          <Phone className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                          {b.customerPhone}
+                      <p className="font-display font-bold text-base">
+                        {order.pharmacyName}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                      </p>
+                    </div>
+                    <div className="text-left sm:text-right">
+                      <p className="font-mono-num font-bold text-lg">
+                        {formatINR(order.finalAmountINR)}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Payment: {order.paymentStatus}
+                      </p>
+                    </div>
+                  </div>
+
+                  {order.prescriptionRequired && (
+                    <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold">
+                          Prescription Status: {order.pharmacistReviewStatus.replace(/_/g, ' ').toUpperCase()}
+                        </span>
+                        <span className="font-mono-num text-slate-500">
+                          {order.prescriptionDoctorNote}
                         </span>
                       </div>
-                      <div className="rounded-2xl bg-white/50 dark:bg-white/5 border border-black/5 dark:border-white/10 p-3 text-xs space-y-1">
-                        <p className="font-medium text-slate-800 dark:text-slate-100 leading-relaxed">
-                          <MapPin className="w-3.5 h-3.5 inline mr-1 text-sky-600 dark:text-sky-400 -mt-0.5" />
-                          {b.addressLine}
-                          {b.city ? `, ${b.city}` : ''}
-                          {b.landmark ? ` (Near ${b.landmark})` : ''}
-                        </p>
-                        <p className="text-slate-600 dark:text-slate-300 font-mono-num">
-                          District: {b.district || '—'} · State: {b.state || '—'} · PIN:{' '}
-                          {b.pincode}
-                        </p>
+
+                      {order.prescriptionImageUrl && (
+                        <img
+                          src={order.prescriptionImageUrl}
+                          alt="Customer uploaded prescription"
+                          className="max-h-44 rounded-xl border border-black/10 bg-white object-contain"
+                        />
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={rxState.name}
+                          onChange={(e) => setRxField({ name: e.target.value })}
+                          placeholder="Pharmacist Full Name"
+                          className="liquid-glass-input rounded-xl px-3 py-2 outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={rxState.license}
+                          onChange={(e) => setRxField({ license: e.target.value })}
+                          placeholder="Pharmacy Council Reg #"
+                          className="liquid-glass-input rounded-xl px-3 py-2 outline-none font-mono-num"
+                        />
+                        <input
+                          type="text"
+                          value={rxState.note}
+                          onChange={(e) => setRxField({ note: e.target.value })}
+                          placeholder="Verification / rejection note"
+                          className="liquid-glass-input rounded-xl px-3 py-2 outline-none"
+                        />
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 pt-0.5">
-                        Issue: {b.problemDescription}
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="font-mono-num font-bold text-lg">
-                        {formatINR(b.estimatedTotal)}
-                      </p>
-                      <p className="text-xs capitalize text-slate-500">
-                        Payment: {b.paymentStatus}
-                        {b.paymentMethod ? ` (${b.paymentMethod})` : ''}
-                      </p>
-                    </div>
-                  </div>
 
-                  {/* Technician & Parts/Warranty Dispatch Fields */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    <input
-                      type="text"
-                      value={draft.name}
-                      onChange={(e) =>
-                        setTechDrafts((prev) => ({
-                          ...prev,
-                          [b.id]: { ...draft, name: e.target.value },
-                        }))
-                      }
-                      placeholder="Assign Technician Name"
-                      className="min-h-[42px] px-3 rounded-xl text-xs bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                    />
-                    <input
-                      type="tel"
-                      value={draft.phone}
-                      onChange={(e) =>
-                        setTechDrafts((prev) => ({
-                          ...prev,
-                          [b.id]: { ...draft, phone: e.target.value },
-                        }))
-                      }
-                      placeholder="Technician Phone"
-                      className="min-h-[42px] px-3 rounded-xl text-xs bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                    />
-                    <input
-                      type="url"
-                      value={draft.photoUrl}
-                      onChange={(e) =>
-                        setTechDrafts((prev) => ({
-                          ...prev,
-                          [b.id]: { ...draft, photoUrl: e.target.value },
-                        }))
-                      }
-                      placeholder="Technician Photo URL (optional)"
-                      className="min-h-[42px] px-3 rounded-xl text-xs bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                    />
-                    <input
-                      type="number"
-                      min={0}
-                      value={draft.extra}
-                      onChange={(e) =>
-                        setTechDrafts((prev) => ({
-                          ...prev,
-                          [b.id]: { ...draft, extra: e.target.value },
-                        }))
-                      }
-                      placeholder="Extra Parts / Charges (₹)"
-                      className="min-h-[42px] px-3 rounded-xl text-xs bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <input
-                      type="text"
-                      value={draft.parts}
-                      onChange={(e) =>
-                        setTechDrafts((prev) => ({
-                          ...prev,
-                          [b.id]: { ...draft, parts: e.target.value },
-                        }))
-                      }
-                      placeholder="Parts replaced (e.g. Capacitor 45uF)"
-                      className="min-h-[40px] px-3 rounded-xl text-xs bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={draft.warranty}
-                      onChange={(e) =>
-                        setTechDrafts((prev) => ({
-                          ...prev,
-                          [b.id]: { ...draft, warranty: e.target.value },
-                        }))
-                      }
-                      placeholder="Warranty info"
-                      className="min-h-[40px] px-3 rounded-xl text-xs bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                    />
-                    <input
-                      type="text"
-                      value={draft.invoice}
-                      onChange={(e) =>
-                        setTechDrafts((prev) => ({
-                          ...prev,
-                          [b.id]: { ...draft, invoice: e.target.value },
-                        }))
-                      }
-                      placeholder="Invoice Number"
-                      className="min-h-[40px] px-3 rounded-xl text-xs bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={b.status}
-                      onChange={(e) => {
-                        if (!requireAdminGuard()) return;
-                        void adminUpdateBooking(b.id, {
-                          status: e.target.value as BookingStatus,
-                        });
-                      }}
-                      className="min-h-[42px] px-3 rounded-xl text-xs font-semibold bg-white/75 dark:bg-slate-900 border border-black/10 dark:border-white/15"
-                    >
-                      {STATUS_OPTIONS.map((s) => (
-                        <option key={s} value={s}>
-                          Status: {s.replace(/_/g, ' ')}
-                        </option>
-                      ))}
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!requireAdminGuard()) return;
-                        const extraNum = Math.max(0, Number(draft.extra) || 0);
-                        const nextTotal = Math.max(
-                          0,
-                          b.minimumPrice +
-                            extraNum -
-                            b.discountAmount -
-                            (b.memberDiscountAmount || 0)
-                        );
-                        void adminUpdateBooking(b.id, {
-                          technicianName: draft.name.trim(),
-                          technicianPhone: draft.phone.trim(),
-                          technicianPhotoUrl: draft.photoUrl.trim(),
-                          additionalCharges: extraNum,
-                          estimatedTotal: nextTotal,
-                          partsReplaced: draft.parts.trim(),
-                          warrantyInfo: draft.warranty.trim(),
-                          invoiceNumber: draft.invoice.trim() || `INV-${b.id}`,
-                          status:
-                            b.status === 'received' && draft.name.trim()
-                              ? 'assigned'
-                              : b.status,
-                        });
-                      }}
-                      className="min-h-[42px] px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
-                    >
-                      Save Dispatch &amp; Invoice
-                    </button>
-
-                    {!['completed', 'cancelled'].includes(b.status) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playTap();
-                          setExpandedGpsBookingId(isGpsExpanded ? null : b.id);
-                        }}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-xs font-semibold flex items-center gap-1.5"
-                      >
-                        <Navigation className="w-3.5 h-3.5" />
-                        {isGpsExpanded ? 'Hide Live Map' : 'Live GPS Dispatch'}
-                      </button>
-                    )}
-
-                    {b.status === 'received' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!requireAdminGuard()) return;
-                          void adminUpdateBooking(b.id, { status: 'assigned' });
-                        }}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
-                      >
-                        Accept
-                      </button>
-                    )}
-
-                    {b.status !== 'cancelled' && b.status !== 'completed' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!requireAdminGuard()) return;
-                          void adminUpdateBooking(b.id, { status: 'cancelled' });
-                        }}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 text-xs font-semibold"
-                      >
-                        Reject
-                      </button>
-                    )}
-
-                    {b.status === 'completed' &&
-                      b.paymentStatus !== 'paid' &&
-                      b.paymentStatus !== 'successful' && (
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            if (!requireAdminGuard()) return;
-                            void adminUpdateBooking(b.id, { paymentStatus: 'paid' });
-                          }}
-                          className="min-h-[42px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
+                          onClick={() =>
+                            void adminReviewPrescription(
+                              order.id,
+                              'approved',
+                              rxState.name,
+                              rxState.license,
+                              rxState.note
+                            )
+                          }
+                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5"
                         >
-                          Mark Paid
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Approve Rx &amp; Pack</span>
                         </button>
-                      )}
-                  </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void adminReviewPrescription(
+                              order.id,
+                              'rejected',
+                              rxState.name,
+                              rxState.license,
+                              rxState.note || 'Prescription unclear or invalid for Schedule H item.'
+                            )
+                          }
+                          className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold flex items-center gap-1.5"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Reject Rx</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
-                  {isGpsExpanded && <LiveTrackingMap booking={b} />}
+                  {/* Stage Selector */}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/5 dark:border-white/10">
+                    <span className="text-xs font-semibold text-slate-500">Order Stage:</span>
+                    {ALL_STAGE_OPTIONS.map((stage) => {
+                      const label =
+                        ORDER_STAGE_STEPS.find((s) => s.id === stage)?.shortLabel || stage;
+                      const active = order.status === stage;
+                      return (
+                        <button
+                          key={stage}
+                          type="button"
+                          onClick={() => void adminUpdateMedicineOrderStage(order.id, stage)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold capitalize ${
+                            active
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-white/60 dark:bg-white/10 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })
@@ -1168,1295 +658,551 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
         </div>
       )}
 
-      {/* Service Areas PIN Manager & Notify Me Requests */}
-      {tab === 'areas' && (
-        <div className="space-y-6">
-          <div className="liquid-glass rounded-3xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display font-bold text-lg">
-                  Service Areas (PIN Code Coverage)
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Customers can only book in PIN codes explicitly activated below.
-                </p>
-              </div>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => void adminSeedStarterServiceAreas()}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold"
-                >
-                  Seed Starter PINs
-                </button>
-              )}
-            </div>
-
-            <form
-              onSubmit={handleSaveServiceArea}
-              className="rounded-2xl bg-white/50 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 space-y-3"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-                Add or Update Service PIN Code
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block">
-                    6-Digit PIN Code
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    required
-                    value={areaPincode}
-                    onChange={(e) => setAreaPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="6-digit PIN (e.g. 560038)"
-                    className="w-full min-h-[46px] px-3.5 rounded-2xl text-sm bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                  />
-                </div>
-                <SearchableGlassSelect
-                  label="State / Union Territory"
-                  placeholder="State / UT"
-                  searchPlaceholder="Search state..."
-                  options={areaStateOptions}
-                  value={areaState}
-                  onChange={(next) => {
-                    setAreaState(next);
-                    const districts = getDistrictsForStateName(next);
-                    setAreaDistrict(districts[0] || '');
-                  }}
-                />
-                <SearchableGlassSelect
-                  label="District"
-                  placeholder="District"
-                  searchPlaceholder="Search district..."
-                  options={areaDistrictOptions}
-                  value={areaDistrict}
-                  onChange={setAreaDistrict}
-                  disabled={!areaState}
-                />
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block">
-                    City / Town
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={areaCity}
-                    onChange={(e) => setAreaCity(e.target.value)}
-                    placeholder="City / Town"
-                    className="w-full min-h-[46px] px-3.5 rounded-2xl text-sm bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <input
-                  type="text"
-                  value={areaLocality}
-                  onChange={(e) => setAreaLocality(e.target.value)}
-                  placeholder="Locality / Cluster (e.g. Indiranagar)"
-                  className="sm:col-span-2 min-h-[44px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                />
-                <select
-                  value={areaTechStatus}
-                  onChange={(e) =>
-                    setAreaTechStatus(e.target.value as TechnicianAvailabilityStatus)
-                  }
-                  className="min-h-[44px] px-3 rounded-2xl text-xs font-semibold bg-white/75 dark:bg-slate-900 border border-black/10 dark:border-white/15"
-                >
-                  <option value="available">Technicians: Available</option>
-                  <option value="limited">Technicians: Limited</option>
-                  <option value="unavailable">Technicians: Unavailable</option>
-                </select>
-                <input
-                  type="number"
-                  min={0}
-                  max={500}
-                  value={areaTechCount}
-                  onChange={(e) => setAreaTechCount(e.target.value)}
-                  placeholder="Tech Count"
-                  className="min-h-[44px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold">Supported Services in PIN</p>
-                <div className="flex flex-wrap gap-2">
-                  {services.map((srv) => {
-                    const checked = areaSupportedIds.includes(srv.id);
-                    return (
-                      <button
-                        key={srv.id}
-                        type="button"
-                        onClick={() =>
-                          setAreaSupportedIds((prev) =>
-                            checked
-                              ? prev.filter((id) => id !== srv.id)
-                              : [...prev, srv.id]
-                          )
-                        }
-                        className={`min-h-[34px] px-3 rounded-xl text-xs font-medium border transition-colors ${
-                          checked
-                            ? 'bg-sky-600 text-white border-sky-600'
-                            : 'bg-white/60 dark:bg-white/5 border-black/10 dark:border-white/15'
-                        }`}
-                      >
-                        {srv.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={areaActive}
-                    onChange={(e) => setAreaActive(e.target.checked)}
-                    className="w-4 h-4 accent-sky-600"
-                  />
-                  Service Area Active for Booking
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={savingArea}
-                  className="min-h-[44px] px-5 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
-                >
-                  {savingArea ? 'Saving...' : 'Save Service PIN'}
-                </button>
-              </div>
-            </form>
-
-            {/* Saved Service Areas List */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {serviceAreas.map((area) => (
-                <div
-                  key={area.pincode}
-                  className="rounded-2xl bg-white/55 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 space-y-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-num font-bold text-base text-sky-600 dark:text-sky-400">
-                          {area.pincode}
-                        </span>
-                        <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-lg ${
-                            area.isActive
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                          }`}
-                        >
-                          {area.isActive ? 'Active' : 'Paused'}
-                        </span>
-                      </div>
-                      <p className="text-xs font-medium mt-0.5">
-                        {area.locality} · {area.city}, {area.district}, {area.state}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Technicians: {area.technicianStatus} ({area.technicianCount}) ·{' '}
-                        {area.supportedServiceIds.length} services enabled
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleEditExistingArea(area)}
-                        className="min-h-[34px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 text-xs font-semibold"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!requireAdminGuard()) return;
-                          void adminSaveServiceArea({
-                            ...area,
-                            isActive: !area.isActive,
-                          });
-                        }}
-                        className="min-h-[34px] px-2.5 rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300 text-xs font-semibold"
-                      >
-                        {area.isActive ? 'Pause' : 'Activate'}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${area.pincode}`}
-                        onClick={() => {
-                          if (!requireAdminGuard()) return;
-                          void adminDeleteServiceArea(area.pincode);
-                        }}
-                        className="min-h-[34px] min-w-[34px] rounded-xl flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Notify Me Requests Queue */}
-          <div className="liquid-glass rounded-3xl p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <BellRing className="w-4 h-4 text-amber-500" />
-              <h2 className="font-display font-bold text-lg">
-                Customer Requests from Unsupported PINs ({areaRequests.length})
-              </h2>
-            </div>
-
-            {areaRequests.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                No unsupported-area Notify Me requests submitted yet.
-              </p>
-            ) : (
-              <div className="divide-y divide-black/5 dark:divide-white/10">
-                {areaRequests.map((req) => (
-                  <div
-                    key={req.id}
-                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold text-sm">
-                        PIN <span className="font-mono-num text-sky-600 dark:text-sky-400">{req.pincode}</span> ·{' '}
-                        {req.requestedServiceName}
-                      </p>
-                      <p className="text-slate-600 dark:text-slate-300">
-                        {req.customerName} ({req.customerPhone || req.customerEmail}) ·{' '}
-                        {[req.city, req.district, req.state].filter(Boolean).join(', ') || 'India'}
-                      </p>
-                      {req.notes && (
-                        <p className="text-slate-500 italic mt-0.5">{req.notes}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={req.status}
-                        onChange={(e) => {
-                          if (!requireAdminGuard()) return;
-                          void adminUpdateAreaRequestStatus(
-                            req.id,
-                            e.target.value as AreaRequestStatus
-                          );
-                        }}
-                        className="min-h-[36px] px-2.5 rounded-xl bg-white/75 dark:bg-slate-900 border border-black/10 dark:border-white/15 font-semibold"
-                      >
-                        <option value="waiting">Waiting</option>
-                        <option value="notified">Notified</option>
-                        <option value="launched">Launched</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!requireAdminGuard()) return;
-                          void adminDeleteAreaRequest(req.id);
-                        }}
-                        className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* All-India Service Providers & Technicians Manager */}
-      {tab === 'technicians' && (
-        <div className="space-y-6">
-          <div className="liquid-glass rounded-3xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display font-bold text-lg flex items-center gap-2">
-                  <UserCheck className="w-5 h-5 text-sky-500" />
-                  All-India Service Providers &amp; Technicians ({technicians.length})
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Approve provider registrations across all 36 States &amp; UTs or add verified local specialists.
-                </p>
-              </div>
-              {techId && (
-                <button
-                  type="button"
-                  onClick={resetTechForm}
-                  className="min-h-[38px] px-3.5 rounded-xl bg-white/75 dark:bg-white/10 text-xs font-semibold"
-                >
-                  Cancel Edit
-                </button>
-              )}
-            </div>
-
-            <form
-              onSubmit={handleSaveTechnician}
-              className="rounded-2xl bg-white/50 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 space-y-3"
-            >
-              <p className="text-xs font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-                {techId ? `Editing Provider ${techId}` : 'Add Verified Service Provider'}
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={techName}
-                  onChange={(e) => setTechName(e.target.value)}
-                  placeholder="Full Name / Agency"
-                  className="min-h-[44px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                />
-                <input
-                  type="email"
-                  required
-                  value={techEmail}
-                  onChange={(e) => setTechEmail(e.target.value)}
-                  placeholder="Email Address"
-                  className="min-h-[44px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                />
-                <input
-                  type="tel"
-                  required
-                  value={techPhone}
-                  onChange={(e) => setTechPhone(e.target.value)}
-                  placeholder="Contact Phone (+91...)"
-                  className="min-h-[44px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                />
-                <input
-                  type="url"
-                  value={techPhotoUrl}
-                  onChange={(e) => setTechPhotoUrl(e.target.value)}
-                  placeholder="Real Photo URL (optional)"
-                  className="min-h-[44px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
-                <SearchableGlassSelect
-                  label="State / Union Territory"
-                  placeholder="Select State / UT"
-                  searchPlaceholder="Search state..."
-                  options={areaStateOptions}
-                  value={techState}
-                  onChange={(next) => {
-                    setTechState(next);
-                    const dists = getDistrictsForStateName(next);
-                    setTechDistrict(dists[0] || '');
-                  }}
-                />
-                <SearchableGlassSelect
-                  label="District"
-                  placeholder="Select District"
-                  searchPlaceholder="Search district..."
-                  options={techDistrictOptions}
-                  value={techDistrict}
-                  onChange={setTechDistrict}
-                  disabled={!techState}
-                />
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block">
-                    City / Town
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={techCity}
-                    onChange={(e) => setTechCity(e.target.value)}
-                    placeholder="City or Town"
-                    className="w-full min-h-[46px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block">
-                    6-Digit PIN Code
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    required
-                    value={techPincode}
-                    onChange={(e) => setTechPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="6-digit PIN"
-                    className="w-full min-h-[46px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                <input
-                  type="text"
-                  value={techAddress}
-                  onChange={(e) => setTechAddress(e.target.value)}
-                  placeholder="Service Hub Address"
-                  className="lg:col-span-2 min-h-[42px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                />
-                <input
-                  type="text"
-                  value={techSpec}
-                  onChange={(e) => setTechSpec(e.target.value)}
-                  placeholder="Specialisation"
-                  className="min-h-[42px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-                />
-                <input
-                  type="number"
-                  min={99}
-                  value={techCharge}
-                  onChange={(e) => setTechCharge(e.target.value)}
-                  placeholder="Base Fee (₹)"
-                  className="min-h-[42px] px-3.5 rounded-2xl text-xs bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                />
-                <select
-                  value={techAvailability}
-                  onChange={(e) =>
-                    setTechAvailability(e.target.value as 'available' | 'on_job' | 'offline')
-                  }
-                  className="min-h-[42px] px-3 rounded-2xl text-xs font-semibold bg-white/75 dark:bg-slate-900 border border-black/10 dark:border-white/15"
-                >
-                  <option value="available">Status: Available</option>
-                  <option value="on_job">Status: On Job</option>
-                  <option value="offline">Status: Offline</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold">Services Covered by Provider</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {services.map((srv) => {
-                    const checked = techServiceIds.includes(srv.id);
-                    return (
-                      <button
-                        key={srv.id}
-                        type="button"
-                        onClick={() =>
-                          setTechServiceIds((prev) =>
-                            checked ? prev.filter((id) => id !== srv.id) : [...prev, srv.id]
-                          )
-                        }
-                        className={`min-h-[32px] px-2.5 rounded-xl text-[11px] font-medium border transition-colors ${
-                          checked
-                            ? 'bg-sky-600 text-white border-sky-600'
-                            : 'bg-white/60 dark:bg-white/5 border-black/10 dark:border-white/15'
-                        }`}
-                      >
-                        {srv.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={techVerified}
-                      onChange={(e) => setTechVerified(e.target.checked)}
-                      className="w-4 h-4 accent-sky-600"
-                    />
-                    Verified by Admin
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={techAllowsPlus}
-                      onChange={(e) => setTechAllowsPlus(e.target.checked)}
-                      className="w-4 h-4 accent-sky-600"
-                    />
-                    Participates in SERVEON PLUS Discounts
-                  </label>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={savingTech}
-                  className="min-h-[44px] px-5 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
-                >
-                  {savingTech ? 'Saving...' : techId ? 'Update Provider' : 'Save Provider'}
-                </button>
-              </div>
-            </form>
-
-            {/* Filter Bar & Provider Cards */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: `All (${technicians.length})` },
-                    {
-                      id: 'pending',
-                      label: `Pending Verification (${
-                        technicians.filter((t) => !t.verifiedByAdmin).length
-                      })`,
-                    },
-                    {
-                      id: 'verified',
-                      label: `Verified (${
-                        technicians.filter((t) => t.verifiedByAdmin).length
-                      })`,
-                    },
-                  ] as const
-                ).map((chip) => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => setTechFilterVerified(chip.id)}
-                    className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold border ${
-                      techFilterVerified === chip.id
-                        ? 'bg-sky-600 text-white border-sky-600'
-                        : 'bg-white/60 dark:bg-white/5 border-black/10 dark:border-white/15'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-              <select
-                value={techFilterState}
-                onChange={(e) => setTechFilterState(e.target.value)}
-                className="min-h-[36px] px-3 rounded-xl text-xs bg-white/75 dark:bg-slate-900 border border-black/10 dark:border-white/15"
-              >
-                <option value="">All States &amp; UTs</option>
-                {INDIA_STATES_AND_UTS.map((s) => (
-                  <option key={s.code} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {filteredTechnicians.length === 0 ? (
-              <p className="text-sm text-slate-500 py-4 text-center">
-                No service providers match the current filter.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {filteredTechnicians.map((t) => (
-                  <div
-                    key={t.id}
-                    className="rounded-2xl bg-white/55 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 space-y-2.5 text-xs"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-display font-bold text-sm truncate">
-                            {t.fullName}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${
-                              t.verifiedByAdmin
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                            }`}
-                          >
-                            {t.verifiedByAdmin ? 'Verified' : 'Pending Approval'}
-                          </span>
-                        </div>
-                        <p className="text-slate-600 dark:text-slate-300 mt-0.5">
-                          {t.specialisation} · {t.yearsExperience} yrs ·{' '}
-                          {t.baseChargeINR ? `Base ${formatINR(t.baseChargeINR)}` : 'Standard'}
-                        </p>
-                        <p className="text-slate-500 dark:text-slate-400">
-                          {[t.city, t.district, t.state].filter(Boolean).join(', ') || 'All India'}
-                          {t.pincode ? ` (${t.pincode})` : ''} · {t.phone}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleEditTechnician(t)}
-                          className="min-h-[34px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 font-semibold"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!requireAdminGuard()) return;
-                            void adminToggleTechnicianVerified(t);
-                          }}
-                          className={`min-h-[34px] px-2.5 rounded-xl font-semibold ${
-                            t.verifiedByAdmin
-                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                              : 'bg-emerald-600 text-white'
-                          }`}
-                        >
-                          {t.verifiedByAdmin ? 'Pause' : 'Approve'}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${t.fullName}`}
-                          onClick={() => {
-                            if (!requireAdminGuard()) return;
-                            void adminDeleteTechnician(t.id);
-                          }}
-                          className="min-h-[34px] min-w-[34px] rounded-xl flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Home Care Intervals & Registered Appliances */}
-      {tab === 'homecare' && (
-        <div className="space-y-6">
-          <div className="liquid-glass rounded-3xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display font-bold text-lg">
-                  Smart Maintenance Reminder Intervals (Days)
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Sets the recommended cycle between appliance maintenance bookings.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={savingConfig}
-                onClick={() => void handleSaveConfigDraft()}
-                className="min-h-[42px] px-4 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
-              >
-                {savingConfig ? 'Saving...' : 'Save Reminder Intervals'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {Object.entries(APPLIANCE_CATEGORY_META).map(([cat, meta]) => (
-                <div
-                  key={cat}
-                  className="rounded-2xl bg-white/55 dark:bg-white/5 border border-black/5 dark:border-white/10 p-3.5 flex items-center justify-between gap-3"
-                >
-                  <div>
-                    <p className="text-xs font-bold">{meta.label}</p>
-                    <p className="text-[11px] text-slate-500">Recommended days</p>
-                  </div>
-                  <input
-                    type="number"
-                    min={30}
-                    max={730}
-                    value={configDraft.reminderIntervalsDays[cat] ?? 180}
-                    onChange={(e) =>
-                      setConfigDraft((prev) => ({
-                        ...prev,
-                        reminderIntervalsDays: {
-                          ...prev.reminderIntervalsDays,
-                          [cat]: Math.max(30, Number(e.target.value) || 180),
-                        },
-                      }))
-                    }
-                    className="w-24 min-h-[40px] px-3 rounded-xl text-xs bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num text-right"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="liquid-glass rounded-3xl p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-sky-500" />
-              <h2 className="font-display font-bold text-lg">
-                Registered Customer Appliances ({appliances.length})
-              </h2>
-            </div>
-            {appliances.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                No customer appliances registered in Home Care yet.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {appliances.map((app) => {
-                  const days = daysUntilIso(app.nextServiceDate);
-                  return (
-                    <div
-                      key={app.id}
-                      className="rounded-2xl bg-white/55 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 flex items-center gap-3"
-                    >
-                      <img
-                        src={app.imageUrl}
-                        alt={app.name}
-                        className="w-12 h-12 rounded-xl object-cover shrink-0"
-                      />
-                      <div className="min-w-0 flex-1 text-xs">
-                        <p className="font-bold text-sm truncate">{app.name}</p>
-                        <p className="text-slate-600 dark:text-slate-300">
-                          {app.brand} {app.modelNumber}
-                        </p>
-                        <p className="font-mono-num text-[11px] text-slate-500 mt-0.5">
-                          Next Service: {app.nextServiceDate || '—'}{' '}
-                          {days !== null &&
-                            (days < 0
-                              ? `(Overdue by ${Math.abs(days)}d)`
-                              : `(In ${days}d)`)}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* SERVEON PLUS Membership Plans, Payment Methods & Refunds */}
-      {tab === 'plus_payments' && (
-        <div className="space-y-6">
-          {/* Plan Editor + Payment Method Controls */}
-          <div className="liquid-glass rounded-3xl p-5 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display font-bold text-lg flex items-center gap-2">
-                  <Crown className="w-5 h-5 text-indigo-500" />
-                  SERVEON PLUS Membership &amp; Payment Configuration
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Adjust membership fees, member discounts, benefits, and accepted payment options.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={savingConfig}
-                onClick={() => void handleSaveConfigDraft()}
-                className="min-h-[42px] px-4 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
-              >
-                {savingConfig ? 'Saving...' : 'Save PLUS & Payment Config'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {configDraft.membershipPlans.map((plan, idx) => (
-                <div
-                  key={plan.id}
-                  className="rounded-2xl bg-white/55 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 space-y-2.5 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-display font-bold text-sm">{plan.name}</span>
-                    <label className="flex items-center gap-1.5 font-semibold">
-                      <input
-                        type="checkbox"
-                        checked={plan.isActive}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, { isActive: e.target.checked })
-                        }
-                        className="accent-sky-600"
-                      />
-                      Active
-                    </label>
-                  </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Price (₹)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        disabled={plan.id === 'free'}
-                        value={plan.priceINR}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, {
-                            priceINR: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Base Discount %</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={80}
-                        value={plan.discountPercent}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, {
-                            discountPercent: Math.min(80, Math.max(0, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Doctor Discount %</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={plan.doctorDiscountPercent ?? 0}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, {
-                            doctorDiscountPercent: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Doctor Quota</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={plan.includedDoctorConsultations ?? 0}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, {
-                            includedDoctorConsultations: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">AC Service %</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={80}
-                        value={plan.acDiscountPercent ?? plan.discountPercent}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, {
-                            acDiscountPercent: Math.min(80, Math.max(0, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Fridge / Washer %</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={80}
-                        value={plan.fridgeWasherDiscountPercent ?? plan.discountPercent}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, {
-                            fridgeWasherDiscountPercent: Math.min(80, Math.max(0, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Installations %</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={80}
-                        value={plan.installationDiscountPercent ?? plan.discountPercent}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, {
-                            installationDiscountPercent: Math.min(80, Math.max(0, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">Inspection Fee (₹)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        value={plan.reducedInspectionFeeINR}
-                        onChange={(e) =>
-                          handleUpdatePlanDraft(idx, {
-                            reducedInspectionFeeINR: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
-                        className="w-full min-h-[38px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                      />
-                    </div>
-                  </div>
-                  <label className="flex items-center gap-2 font-semibold pt-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(plan.priorityDoctorAccess)}
-                      onChange={(e) =>
-                        handleUpdatePlanDraft(idx, {
-                          priorityDoctorAccess: e.target.checked,
-                        })
-                      }
-                      className="accent-sky-600"
-                    />
-                    Priority Doctor Access
-                  </label>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-2 border-t border-black/5 dark:border-white/10 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold">Enabled Checkout Payment Methods</p>
-                <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={configDraft.cashAfterServiceEnabled}
-                    onChange={(e) =>
-                      setConfigDraft((prev) => ({
-                        ...prev,
-                        cashAfterServiceEnabled: e.target.checked,
-                      }))
-                    }
-                    className="w-4 h-4 accent-sky-600"
-                  />
-                  Enable Cash on Delivery / After Service
-                </label>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {PAYMENT_METHOD_META.map((pm) => {
-                  const enabled = configDraft.enabledPaymentMethods.includes(pm.id);
-                  return (
-                    <button
-                      key={pm.id}
-                      type="button"
-                      onClick={() =>
-                        setConfigDraft((prev) => ({
-                          ...prev,
-                          enabledPaymentMethods: enabled
-                            ? prev.enabledPaymentMethods.filter((m) => m !== pm.id)
-                            : ([...prev.enabledPaymentMethods, pm.id] as PaymentMethodId[]),
-                        }))
-                      }
-                      className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold border ${
-                        enabled
-                          ? 'bg-sky-600 text-white border-sky-600'
-                          : 'bg-white/60 dark:bg-white/5 border-black/10 dark:border-white/15'
-                      }`}
-                    >
-                      {pm.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Hospital Health Check-up Packages Config */}
-            <div className="pt-3 border-t border-black/5 dark:border-white/10 space-y-2.5">
-              <p className="text-xs font-semibold flex items-center gap-1.5">
-                <HeartPulse className="w-4 h-4 text-rose-500" />
-                Participating Kerala Hospital Health Check-up Packages
-              </p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {(configDraft.healthCheckupPackages || DEFAULT_HEALTH_CHECKUP_PACKAGES).map(
-                  (pkg, idx) => (
-                    <div
-                      key={pkg.id}
-                      className="rounded-2xl bg-white/50 dark:bg-white/5 border border-black/5 dark:border-white/10 p-3 space-y-2 text-xs"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-bold">{pkg.title}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {pkg.hospitalName} ({pkg.district})
-                          </p>
-                        </div>
-                        <label className="flex items-center gap-1 font-semibold shrink-0">
-                          <input
-                            type="checkbox"
-                            checked={pkg.isActive}
-                            onChange={(e) =>
-                              handleUpdateHealthPackageDraft(idx, {
-                                isActive: e.target.checked,
-                              })
-                            }
-                            className="accent-sky-600"
-                          />
-                          Active
-                        </label>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">
-                            Member Price (₹)
-                          </span>
-                          <input
-                            type="number"
-                            min={99}
-                            value={pkg.memberPriceINR}
-                            onChange={(e) =>
-                              handleUpdateHealthPackageDraft(idx, {
-                                memberPriceINR: Math.max(99, Number(e.target.value) || 99),
-                              })
-                            }
-                            className="w-full min-h-[36px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                          />
-                        </div>
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">
-                            PLUS Discount %
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={75}
-                            value={pkg.discountPercent}
-                            onChange={(e) =>
-                              handleUpdateHealthPackageDraft(idx, {
-                                discountPercent: Math.min(
-                                  75,
-                                  Math.max(0, Number(e.target.value) || 0)
-                                ),
-                              })
-                            }
-                            className="w-full min-h-[36px] px-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 font-mono-num"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Active Customer Memberships */}
-          <div className="liquid-glass rounded-3xl p-5 space-y-3">
-            <h2 className="font-display font-bold text-lg flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-500" />
-              Customer SERVEON PLUS Subscriptions ({allMemberships.length})
-            </h2>
-            {allMemberships.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                No membership subscriptions recorded yet.
-              </p>
-            ) : (
-              <div className="divide-y divide-black/5 dark:divide-white/10">
-                {allMemberships.map((m) => (
-                  <div
-                    key={m.userId}
-                    className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <p className="font-semibold text-sm">{m.customerName}</p>
-                      <p className="text-slate-500">{m.customerEmail}</p>
-                    </div>
-                    <div className="text-right">
-                      <span className="font-bold uppercase text-indigo-600 dark:text-indigo-400">
-                        SERVEON {m.tier}
-                      </span>
-                      <p className="font-mono-num text-slate-500">
-                        {m.discountPercent}% off · Valid until {m.validUntil?.slice(0, 10) || '—'}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Payment Transactions & Refunds */}
-          <div className="liquid-glass rounded-3xl p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display font-bold text-lg flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-emerald-500" />
-                Payment Transactions &amp; Refunds ({filteredTransactions.length} of{' '}
-                {paymentTransactions.length})
-              </h2>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  value={txStatusFilter}
-                  onChange={(e) =>
-                    setTxStatusFilter(e.target.value as 'all' | PaymentTxStatus)
-                  }
-                  className="min-h-[34px] px-2.5 rounded-xl text-xs bg-white/75 dark:bg-slate-900 border border-black/10 dark:border-white/15"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="successful">Successful</option>
-                  <option value="failed">Failed</option>
-                  <option value="pending">Pending</option>
-                  <option value="refunded">Refunded</option>
-                </select>
-                <select
-                  value={txPurposeFilter}
-                  onChange={(e) =>
-                    setTxPurposeFilter(
-                      e.target.value as
-                        | 'all'
-                        | 'booking'
-                        | 'doctor_appointment'
-                        | 'membership'
-                    )
-                  }
-                  className="min-h-[34px] px-2.5 rounded-xl text-xs bg-white/75 dark:bg-slate-900 border border-black/10 dark:border-white/15"
-                >
-                  <option value="all">All Verticals</option>
-                  <option value="booking">Home Services</option>
-                  <option value="doctor_appointment">Doctor Consultations</option>
-                  <option value="membership">SERVEON PLUS</option>
-                </select>
-              </div>
-            </div>
-            {filteredTransactions.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                No payment transactions match the selected filter.
-              </p>
-            ) : (
-              <div className="divide-y divide-black/5 dark:divide-white/10">
-                {filteredTransactions.map((tx) => {
-                  const isDemoTx =
-                    tx.id.startsWith('TXN-DEMO-') ||
-                    tx.gatewayOrderId?.startsWith('order_DIGIFEST_');
-                  return (
-                    <div
-                      key={tx.id}
-                      className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="font-semibold text-sm">
-                            {tx.receiptNumber || tx.id} ·{' '}
-                            <span className="uppercase">{tx.method.replace(/_/g, ' ')}</span>
-                          </p>
-                          {isDemoTx && (
-                            <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                              Digi Fest Demo
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-slate-500">
-                          {tx.customerName} ({tx.customerEmail}) ·{' '}
-                          {tx.purpose === 'doctor_appointment'
-                            ? 'Doctor Consultation'
-                            : tx.purpose === 'membership'
-                            ? 'SERVEON PLUS'
-                            : 'Home Service'}
-                          {tx.bookingId ? ` #${tx.bookingId}` : ''} · {tx.gateway}
-                        </p>
-                        {tx.failureReason && (
-                          <p className="text-rose-600 dark:text-rose-400 mt-0.5">
-                            Failure: {tx.failureReason}
-                          </p>
-                        )}
-                        {tx.refundReason && (
-                          <p className="text-indigo-600 dark:text-indigo-300 mt-0.5">
-                            Refund note: {tx.refundReason} ({formatINR(tx.refundAmount)})
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <div className="text-right">
-                          <p className="font-mono-num font-bold text-sm">
-                            {formatINR(tx.finalAmount)}
-                          </p>
-                          <p
-                            className={`font-semibold capitalize ${
-                              tx.status === 'successful'
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : tx.status === 'refunded'
-                                ? 'text-indigo-600 dark:text-indigo-400'
-                                : tx.status === 'failed'
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-amber-600 dark:text-amber-400'
-                            }`}
-                          >
-                            {tx.status}
-                          </p>
-                        </div>
-                        {tx.status === 'successful' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!requireAdminGuard()) return;
-                              setRefundTarget(tx);
-                              setRefundAmount(String(tx.finalAmount));
-                              setRefundReason('');
-                            }}
-                            className="min-h-[36px] px-3 rounded-xl bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold flex items-center gap-1"
-                          >
-                            <RefreshCcw className="w-3.5 h-3.5" />
-                            Refund
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Services & Minimum Price Editor */}
-      {tab === 'pricing' && (
+      {/* TAB: MEDICINES & STOCK */}
+      {tab === 'medicines' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display font-bold text-lg">
-              Edit Services &amp; Starting Prices
-            </h2>
+          <div className="flex flex-col sm:flex-row gap-2.5 justify-between">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={medSearch}
+                onChange={(e) => setMedSearch(e.target.value)}
+                placeholder="Filter medicines..."
+                className="w-full liquid-glass-input rounded-2xl pl-9 pr-3 py-2.5 text-xs outline-none"
+              />
+            </div>
             <button
               type="button"
-              onClick={() => {
-                playTap();
-                setNewServiceOpen(true);
-              }}
-              className="min-h-[44px] px-4 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5"
+              onClick={startNewMedicine}
+              className="liquid-glass-button text-white px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-1.5 self-start"
             >
               <Plus className="w-4 h-4" />
-              Add Service
+              <span>Add Verified Medicine</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {services.map((srv) => (
-              <div key={srv.id} className="liquid-glass rounded-3xl p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-display font-bold text-base">{srv.name}</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Starting from{' '}
-                      <span className="font-mono-num font-bold text-sky-600 dark:text-sky-400">
-                        {formatINR(srv.startingPrice)}
-                      </span>{' '}
-                      · {srv.subServices.length} sub-services
+          {medFormOpen && (
+            <form
+              onSubmit={handleSaveMedicine}
+              className="liquid-glass-strong rounded-[26px] p-5 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-bold text-base">
+                  {editingMedId ? 'Edit Medicine' : 'Add Medicine to Verified Pharmacy'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setMedFormOpen(false)}
+                  className="p-1.5 rounded-full hover:bg-black/5"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                <input
+                  required
+                  value={medName}
+                  onChange={(e) => setMedName(e.target.value)}
+                  placeholder="Medicine Name (e.g. Dolo-650)"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  required
+                  value={medComposition}
+                  onChange={(e) => setMedComposition(e.target.value)}
+                  placeholder="Generic Composition"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  required
+                  value={medManufacturer}
+                  onChange={(e) => setMedManufacturer(e.target.value)}
+                  placeholder="Manufacturer"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  required
+                  value={medPackSize}
+                  onChange={(e) => setMedPackSize(e.target.value)}
+                  placeholder="Pack Size (e.g. Strip of 15)"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <select
+                  value={medCategory}
+                  onChange={(e) => setMedCategory(e.target.value as MedicineCategory)}
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                >
+                  {MEDICINE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={medPharmacyId}
+                  onChange={(e) => setMedPharmacyId(e.target.value)}
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                >
+                  {pharmacies.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.drugLicenseNo})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  value={medMrp}
+                  onChange={(e) => setMedMrp(e.target.value)}
+                  placeholder="Legal MRP (INR)"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none font-mono-num"
+                />
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  value={medSellingPrice}
+                  onChange={(e) => setMedSellingPrice(e.target.value)}
+                  placeholder="Selling Price (<= MRP)"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none font-mono-num"
+                />
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  value={medStockQty}
+                  onChange={(e) => setMedStockQty(e.target.value)}
+                  placeholder="Stock Quantity"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none font-mono-num"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                <input
+                  value={medDescription}
+                  onChange={(e) => setMedDescription(e.target.value)}
+                  placeholder="Short description"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  value={medUsageNote}
+                  onChange={(e) => setMedUsageNote(e.target.value)}
+                  placeholder="Usage & safety guidance"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  type="url"
+                  value={medImageUrl}
+                  onChange={(e) => setMedImageUrl(e.target.value)}
+                  placeholder="Authentic manufacturer product photo URL (optional)"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold">
+                <input
+                  type="checkbox"
+                  checked={medRxRequired}
+                  onChange={(e) => setMedRxRequired(e.target.checked)}
+                />
+                <span>Requires valid doctor prescription (Schedule H / Pharmacist Check)</span>
+              </label>
+              <button
+                type="submit"
+                className="liquid-glass-button text-white px-5 py-2.5 rounded-xl text-xs font-bold"
+              >
+                Save Medicine
+              </button>
+            </form>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {medicines
+              .filter((m) =>
+                !medSearch.trim()
+                  ? true
+                  : m.name.toLowerCase().includes(medSearch.toLowerCase()) ||
+                    m.genericComposition.toLowerCase().includes(medSearch.toLowerCase())
+              )
+              .map((m) => (
+                <div
+                  key={m.id}
+                  className="liquid-glass rounded-[22px] p-4 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-display font-bold text-sm truncate">{m.name}</p>
+                    <p className="text-slate-500 truncate">
+                      {m.genericComposition} · {m.pharmacyName}
+                    </p>
+                    <p className="font-mono-num font-semibold mt-0.5">
+                      Sell {formatINR(m.sellingPrice)} / MRP {formatINR(m.mrp)} · Stock:{' '}
+                      {m.stockQty} · {m.prescriptionRequired ? 'Rx' : 'OTC'}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setEditingService(JSON.parse(JSON.stringify(srv)))}
-                      className="min-h-[40px] px-3 rounded-xl bg-white/70 dark:bg-white/10 text-xs font-semibold"
+                      onClick={() => startEditMedicine(m)}
+                      className="px-3 py-1.5 rounded-xl bg-sky-600/15 text-sky-700 dark:text-sky-300 font-semibold"
                     >
-                      Edit Prices
+                      Edit
                     </button>
                     <button
                       type="button"
-                      aria-label={`Remove ${srv.name}`}
-                      onClick={() => {
-                        if (!requireAdminGuard()) return;
-                        void adminDeleteService(srv.id);
-                      }}
-                      className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
+                      onClick={() => void adminDeleteMedicine(m.id)}
+                      aria-label="Delete medicine"
+                      className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
+              ))}
+          </div>
+        </div>
+      )}
 
-                <div className="space-y-1 text-xs">
-                  {srv.subServices.map((sub) => (
-                    <div
-                      key={sub.id}
-                      className="flex items-center justify-between py-1 border-b border-black/5 dark:border-white/10 last:border-0"
-                    >
-                      <span className="truncate pr-2">{sub.name}</span>
-                      <span className="font-mono-num font-semibold shrink-0">
-                        {formatINR(sub.startingPrice)}
-                      </span>
-                    </div>
+      {/* TAB: VERIFIED PHARMACIES */}
+      {tab === 'pharmacies' && (
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPharmId(null);
+                setPharmName('');
+                setPharmLicense('');
+                setPharmDistrict('Ernakulam');
+                setPharmCity('');
+                setPharmAddress('');
+                setPharmPhone('');
+                setPharmVerified(true);
+                setPharmFormOpen(true);
+              }}
+              className="liquid-glass-button text-white px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Licensed Pharmacy</span>
+            </button>
+          </div>
+
+          {pharmFormOpen && (
+            <form
+              onSubmit={handleSavePharmacy}
+              className="liquid-glass-strong rounded-[26px] p-5 space-y-3 text-xs"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                <input
+                  required
+                  value={pharmName}
+                  onChange={(e) => setPharmName(e.target.value)}
+                  placeholder="Pharmacy Name"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  required
+                  value={pharmLicense}
+                  onChange={(e) => setPharmLicense(e.target.value)}
+                  placeholder="Drug License # (e.g. KL-EKM-20B/21B-...)"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none font-mono-num"
+                />
+                <select
+                  value={pharmDistrict}
+                  onChange={(e) => setPharmDistrict(e.target.value)}
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                >
+                  {KERALA_DISTRICTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
                   ))}
+                </select>
+                <input
+                  required
+                  value={pharmCity}
+                  onChange={(e) => setPharmCity(e.target.value)}
+                  placeholder="City / Town"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  required
+                  value={pharmAddress}
+                  onChange={(e) => setPharmAddress(e.target.value)}
+                  placeholder="Street Address"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  required
+                  value={pharmPhone}
+                  onChange={(e) => setPharmPhone(e.target.value)}
+                  placeholder="Phone Number"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none font-mono-num"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <input
+                  value={pharmSource}
+                  onChange={(e) => setPharmSource(e.target.value)}
+                  placeholder="Verification Source"
+                  className="flex-1 min-w-[220px] liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <label className="flex items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={pharmVerified}
+                    onChange={(e) => setPharmVerified(e.target.checked)}
+                  />
+                  Verified Licensed Pharmacy
+                </label>
+                <button
+                  type="submit"
+                  className="liquid-glass-button text-white px-5 py-2.5 rounded-xl font-bold"
+                >
+                  Save Pharmacy
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {pharmacies.map((p: VerifiedPharmacy) => (
+              <div key={p.id} className="liquid-glass rounded-[22px] p-4 space-y-2 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-display font-bold text-sm">{p.name}</p>
+                    <p className="font-mono-num text-sky-600 dark:text-sky-400">
+                      License: {p.drugLicenseNo}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void adminDeletePharmacy(p.id)}
+                    aria-label="Delete pharmacy"
+                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className="text-slate-600 dark:text-slate-300">
+                  {p.address}, {p.city}, {p.district} — {p.pincode}
+                </p>
+                <p className="text-slate-500">
+                  {p.operatingHours} · {p.verifiedBySource}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: AMBULANCES & KERALA HOSPITALS */}
+      {tab === 'emergency' && (
+        <div className="space-y-6">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-lg">
+                Verified Ambulance Services ({ambulanceServices.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAmbFormOpen((v) => !v)}
+                className="liquid-glass-button text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Ambulance Contact</span>
+              </button>
+            </div>
+
+            {ambFormOpen && (
+              <form
+                onSubmit={handleSaveAmbulance}
+                className="liquid-glass-strong rounded-[24px] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs"
+              >
+                <input
+                  required
+                  value={ambName}
+                  onChange={(e) => setAmbName(e.target.value)}
+                  placeholder="Service / Casualty Name"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <select
+                  value={ambDistrict}
+                  onChange={(e) => setAmbDistrict(e.target.value)}
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                >
+                  <option value="All Districts">All Districts</option>
+                  {KERALA_DISTRICTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={ambType}
+                  onChange={(e) => setAmbType(e.target.value as AmbulanceServiceType)}
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                >
+                  {AMBULANCE_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  required
+                  value={ambCity}
+                  onChange={(e) => setAmbCity(e.target.value)}
+                  placeholder="City"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  required
+                  value={ambAddress}
+                  onChange={(e) => setAmbAddress(e.target.value)}
+                  placeholder="Address"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
+                />
+                <input
+                  required
+                  value={ambPhone}
+                  onChange={(e) => setAmbPhone(e.target.value)}
+                  placeholder="Verified Phone / Helpline"
+                  className="liquid-glass-input rounded-xl px-3 py-2.5 outline-none font-mono-num"
+                />
+                <button
+                  type="submit"
+                  className="liquid-glass-button text-white px-4 py-2.5 rounded-xl font-bold sm:col-span-2 lg:col-span-3"
+                >
+                  Save Verified Ambulance Service
+                </button>
+              </form>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {ambulanceServices.map((amb: AmbulanceService) => (
+                <div
+                  key={amb.id}
+                  className="liquid-glass rounded-[20px] p-3.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <p className="font-bold">{amb.name}</p>
+                    <p className="text-slate-500">
+                      {amb.district} · {amb.serviceType} ·{' '}
+                      <span className="font-mono-num">{amb.phone}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void adminDeleteAmbulanceService(amb.id)}
+                    aria-label="Delete ambulance contact"
+                    className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-xl"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Kerala Hospital Directory Verification Tool */}
+          <div className="space-y-3">
+            <h2 className="font-display font-bold text-lg">
+              14-District Hospital Verification Manager
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <input
+                type="search"
+                value={hospSearch}
+                onChange={(e) => setHospSearch(e.target.value)}
+                placeholder="Search hospital name or Kerala district..."
+                className="liquid-glass-input rounded-xl px-3.5 py-2.5 outline-none"
+              />
+              <input
+                value={hospVerifySource}
+                onChange={(e) => setHospVerifySource(e.target.value)}
+                placeholder="Official Verification Source Label"
+                className="liquid-glass-input rounded-xl px-3.5 py-2.5 outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {filteredHospitals.map((h) => (
+                <div
+                  key={h.id}
+                  className="liquid-glass rounded-[20px] p-3.5 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold truncate">{h.name}</p>
+                    <p className="text-slate-500">
+                      {h.district} · {h.detailsVerified ? 'VERIFIED' : 'Not Yet Verified'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void adminVerifyKeralaHospital({
+                        hospitalId: h.id,
+                        detailsVerified: !h.detailsVerified,
+                        photoVerified: h.photoVerified,
+                        imageUrl: h.imageUrl,
+                        photoSource: h.photoSource,
+                        verificationSource: hospVerifySource,
+                        verificationDate: new Date().toISOString().slice(0, 10),
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-xl font-semibold shrink-0 ${
+                      h.detailsVerified
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    {h.detailsVerified ? 'Mark Unverified' : 'Mark Verified'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: PAYMENTS & REFUNDS */}
+      {tab === 'payments' && (
+        <div className="space-y-4">
+          <h2 className="font-display font-bold text-lg">
+            Transactions ({paymentTransactions.length}) · Active Memberships ({allMemberships.length}) · Doctor Visits ({doctorAppointments.length})
+          </h2>
+          <div className="space-y-2.5">
+            {paymentTransactions.map((tx) => (
+              <div
+                key={tx.id}
+                className="liquid-glass rounded-[22px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div>
+                  <p className="font-mono-num font-bold">
+                    {tx.id} · {tx.purpose.replace(/_/g, ' ').toUpperCase()} ({tx.bookingId})
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    {tx.customerName} ({tx.customerEmail}) ·{' '}
+                    {tx.method.replace(/_/g, ' ').toUpperCase()} · Status: {tx.status}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono-num font-bold text-base">
+                    {formatINR(tx.finalAmount)}
+                  </span>
+                  {tx.status === 'successful' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRefundTx(tx);
+                        setRefundAmount(String(tx.finalAmount));
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-rose-600/15 text-rose-700 dark:text-rose-300 font-semibold flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Refund</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -2464,236 +1210,151 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
         </div>
       )}
 
-      {/* Customers List */}
-      {tab === 'customers' && (
-        <div className="liquid-glass rounded-3xl p-5 space-y-3">
-          <h2 className="font-display font-bold text-lg">Registered Customers</h2>
-          {allCustomers.length === 0 ? (
-            <p className="text-sm text-slate-500">
-              {isAdmin
-                ? 'Customers will appear here as they sign in with Google.'
-                : 'Sign in as verified Admin to view the customer directory.'}
-            </p>
-          ) : (
-            <div className="divide-y divide-black/5 dark:divide-white/10">
-              {allCustomers.map((c) => (
+      {/* TAB: DELIVERY & CONFIG */}
+      {tab === 'config' && (
+        <div className="space-y-5">
+          <form
+            onSubmit={handleSaveDeliveryConfig}
+            className="liquid-glass-strong rounded-[26px] p-5 space-y-4 text-xs"
+          >
+            <h2 className="font-display font-bold text-lg">
+              Pharmacy Delivery Fees &amp; COD Configuration
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="space-y-1">
+                <span className="font-semibold">Economy Delivery Fee (INR)</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={cfgEconomyFee}
+                  onChange={(e) => setCfgEconomyFee(e.target.value)}
+                  className="w-full liquid-glass-input rounded-xl px-3 py-2.5 font-mono-num outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold">Standard Delivery Fee (INR)</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={cfgStandardFee}
+                  onChange={(e) => setCfgStandardFee(e.target.value)}
+                  className="w-full liquid-glass-input rounded-xl px-3 py-2.5 font-mono-num outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold">Express Delivery Fee (INR)</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={cfgExpressFee}
+                  onChange={(e) => setCfgExpressFee(e.target.value)}
+                  className="w-full liquid-glass-input rounded-xl px-3 py-2.5 font-mono-num outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold">Free Standard Order Threshold</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={cfgFreeThreshold}
+                  onChange={(e) => setCfgFreeThreshold(e.target.value)}
+                  className="w-full liquid-glass-input rounded-xl px-3 py-2.5 font-mono-num outline-none"
+                />
+              </label>
+            </div>
+
+            <label className="flex items-center gap-2 font-semibold">
+              <input
+                type="checkbox"
+                checked={cfgCodEnabled}
+                onChange={(e) => setCfgCodEnabled(e.target.checked)}
+              />
+              Enable Cash on Delivery (COD) for Medicine Orders
+            </label>
+
+            <button
+              type="submit"
+              className="liquid-glass-button text-white px-5 py-2.5 rounded-xl font-bold"
+            >
+              Save App Config
+            </button>
+          </form>
+
+          <div className="liquid-glass rounded-[24px] p-5 space-y-2 text-xs">
+            <h3 className="font-display font-bold text-base flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-sky-600" />
+              <span>Registered Customers ({allCustomers.length})</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {allCustomers.slice(0, 12).map((c) => (
                 <div
                   key={c.uid}
-                  className="py-3 flex items-center justify-between gap-3 text-sm"
+                  className="p-3 rounded-xl bg-white/55 dark:bg-white/5 border border-black/5 dark:border-white/10"
                 >
-                  <div>
-                    <p className="font-semibold">{c.fullName}</p>
-                    <p className="text-xs text-slate-500">
-                      {c.email} · {c.phone}
-                    </p>
-                  </div>
-                  <span className="text-xs font-mono-num text-slate-500">
-                    {c.savedAddresses?.length || 0} addresses
-                  </span>
+                  <p className="font-semibold">{c.fullName}</p>
+                  <p className="text-slate-500">
+                    {c.email} · {c.phone}
+                  </p>
                 </div>
               ))}
             </div>
-          )}
+          </div>
         </div>
       )}
 
       {/* Refund Modal */}
-      {refundTarget && (
+      {refundTx && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setRefundTarget(null)}
+          onClick={() => setRefundTx(null)}
         >
-          <form
-            onSubmit={handleSubmitRefund}
+          <div
             onClick={(e) => e.stopPropagation()}
-            className="liquid-glass-strong rounded-3xl max-w-md w-full p-6 space-y-4"
+            className="liquid-glass-strong rounded-3xl max-w-md w-full p-5 space-y-4 text-xs"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-lg">Process Payment Refund</h3>
-              <button
-                type="button"
-                onClick={() => setRefundTarget(null)}
-                className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Transaction <strong>{refundTarget.receiptNumber}</strong> · Paid{' '}
-              <strong className="font-mono-num">{formatINR(refundTarget.finalAmount)}</strong>
-            </p>
+            <h3 className="font-display font-bold text-lg">
+              Process Refund ({refundTx.id})
+            </h3>
             <input
               type="number"
-              min={1}
-              max={refundTarget.finalAmount}
-              required
+              min="1"
+              max={refundTx.finalAmount}
               value={refundAmount}
               onChange={(e) => setRefundAmount(e.target.value)}
-              placeholder="Refund Amount (₹)"
-              className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15 font-mono-num"
+              className="w-full liquid-glass-input rounded-xl px-3 py-2.5 font-mono-num outline-none"
             />
             <input
-              type="text"
-              required
               value={refundReason}
               onChange={(e) => setRefundReason(e.target.value)}
-              placeholder="Refund reason (e.g. Service rescheduled / Duplicate payment)"
-              className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/70 dark:bg-white/5 border border-black/10 dark:border-white/15"
+              placeholder="Refund reason"
+              className="w-full liquid-glass-input rounded-xl px-3 py-2.5 outline-none"
             />
-            <button
-              type="submit"
-              disabled={processingRefund}
-              className="w-full min-h-[46px] rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm"
-            >
-              {processingRefund ? 'Recording Refund...' : 'Confirm Refund'}
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Edit Service & Sub-service Prices Modal */}
-      {editingService && (
-        <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setEditingService(null)}
-        >
-          <form
-            onSubmit={handleSaveEditedService}
-            onClick={(e) => e.stopPropagation()}
-            className="liquid-glass-strong rounded-3xl max-w-lg w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-lg">
-                Edit {editingService.name} Prices
-              </h3>
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setEditingService(null)}
-                className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center"
+                onClick={() => setRefundTx(null)}
+                className="px-4 py-2 rounded-xl bg-white/60 dark:bg-white/10 font-semibold"
               >
-                <X className="w-5 h-5" />
+                Cancel
               </button>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium block mb-1">
-                Category Starting Price (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={editingService.startingPrice}
-                onChange={(e) =>
-                  setEditingService({
-                    ...editingService,
-                    startingPrice: Number(e.target.value),
-                  })
-                }
-                className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-              />
-            </div>
-
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold">Sub-Service Starting Prices (₹)</p>
-              {editingService.subServices.map((sub, idx) => (
-                <div key={sub.id} className="flex items-center gap-2">
-                  <span className="flex-1 text-xs truncate">{sub.name}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    value={sub.startingPrice}
-                    onChange={(e) => {
-                      const next = [...editingService.subServices];
-                      next[idx] = { ...sub, startingPrice: Number(e.target.value) };
-                      setEditingService({ ...editingService, subServices: next });
-                    }}
-                    className="w-28 min-h-[40px] px-3 rounded-xl text-xs bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-                  />
-                </div>
-              ))}
-            </div>
-
-            <button
-              type="submit"
-              className="w-full min-h-[48px] rounded-2xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm"
-            >
-              Save Price Changes
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Add Service Modal */}
-      {newServiceOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setNewServiceOpen(false)}
-        >
-          <form
-            onSubmit={handleCreateService}
-            onClick={(e) => e.stopPropagation()}
-            className="liquid-glass-strong rounded-3xl max-w-md w-full p-6 space-y-3.5"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-lg">Add New Service</h3>
               <button
                 type="button"
-                onClick={() => setNewServiceOpen(false)}
-                className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center"
+                onClick={async () => {
+                  await adminProcessRefund(
+                    refundTx,
+                    Number(refundAmount) || refundTx.finalAmount,
+                    refundReason
+                  );
+                  setRefundTx(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold"
               >
-                <X className="w-5 h-5" />
+                Confirm Refund
               </button>
             </div>
-
-            <input
-              type="text"
-              required
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Service name (e.g. Microwave Oven)"
-              className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-            />
-            <select
-              value={newGroup}
-              onChange={(e) => setNewGroup(e.target.value as CategoryGroup)}
-              className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/60 dark:bg-slate-900 border border-black/10 dark:border-white/15 outline-none"
-            >
-              <option value="appliance">Home Appliance Service</option>
-              <option value="cleaning">Cleaning Service</option>
-            </select>
-            <input
-              type="text"
-              value={newTagline}
-              onChange={(e) => setNewTagline(e.target.value)}
-              placeholder="Short tagline"
-              className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-            />
-            <input
-              type="text"
-              value={newSubName}
-              onChange={(e) => setNewSubName(e.target.value)}
-              placeholder="Primary sub-service (e.g. Microwave inspection)"
-              className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
-            />
-            <input
-              type="number"
-              min={99}
-              required
-              value={newPrice}
-              onChange={(e) => setNewPrice(e.target.value)}
-              placeholder="Starting minimum price (₹)"
-              className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none font-mono-num"
-            />
-
-            <button
-              type="submit"
-              className="w-full min-h-[48px] rounded-2xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm"
-            >
-              Create Service
-            </button>
-          </form>
+          </div>
         </div>
       )}
-    </motion.div>
+    </div>
   );
 };

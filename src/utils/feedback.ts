@@ -1,10 +1,4 @@
-import type {
-  ApplianceRecord,
-  BookingRecord,
-  LanguageCode,
-  PaymentTransaction,
-  WarrantyCertificate,
-} from '../types';
+import type { LanguageCode, MedicineOrder, PaymentTransaction } from '../types';
 
 export function formatINR(amount: number): string {
   return `₹${Math.round(amount).toLocaleString('en-IN')}`;
@@ -156,75 +150,82 @@ function triggerHtmlDownload(filename: string, title: string, bodyHtml: string):
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-export function downloadBookingInvoice(booking: BookingRecord): void {
-  const invoiceNo = booking.invoiceNumber || `INV-${booking.id}`;
-  const memberDisc = booking.memberDiscountAmount || 0;
-  const netPayable = Math.max(
-    0,
-    booking.minimumPrice + booking.additionalCharges - booking.discountAmount - memberDisc
-  );
+export function downloadMedicineOrderInvoice(order: MedicineOrder): void {
+  const invoiceNo = order.receiptNumber || `PHM-${order.id}`;
+  const itemRows = order.items
+    .map(
+      (item) =>
+        `<tr>
+          <td>
+            <strong>${escapeHtml(item.name)}</strong> (${escapeHtml(item.packSize)})<br/>
+            <span style="font-size:12px;color:#64748b;">${escapeHtml(item.manufacturer)} · MRP ${escapeHtml(formatINR(item.mrp))} ${item.prescriptionRequired ? '· Rx Verified' : '· OTC'}</span>
+          </td>
+          <td>${item.quantity} × ${escapeHtml(formatINR(item.unitPrice))}</td>
+          <td>${escapeHtml(formatINR(item.lineTotal))}</td>
+        </tr>`
+    )
+    .join('');
+
+  const mrpSavings = Math.max(0, order.mrpTotalINR - order.subtotalINR);
+
   const body = `
     <div class="header">
       <div>
-        <div class="brand">SERVEON</div>
-        <div style="font-size:13px;color:#475569;margin-top:4px;">Home Services &amp; Cleaning Invoice</div>
+        <div class="brand">MEDICARE PLUS PHARMACY</div>
+        <div style="font-size:13px;color:#475569;margin-top:4px;">Licensed Pharmacy Medicine Dispense Invoice</div>
       </div>
       <div class="meta">
         <div><strong>Invoice #:</strong> ${escapeHtml(invoiceNo)}</div>
-        <div><strong>Booking ID:</strong> ${escapeHtml(booking.id)}</div>
-        <div><strong>Date:</strong> ${escapeHtml(booking.preferredDate)} (${escapeHtml(booking.timeSlot)})</div>
+        <div><strong>Order ID:</strong> ${escapeHtml(order.id)}</div>
+        <div><strong>Status:</strong> ${escapeHtml(order.status.replace(/_/g, ' '))}</div>
       </div>
     </div>
     <div class="section">
-      <div class="label">Billed To</div>
-      <div><strong>${escapeHtml(booking.customerName)}</strong> (${escapeHtml(booking.customerPhone)})</div>
-      <div style="font-size:13px;color:#475569;">${escapeHtml(booking.addressLine)}, ${escapeHtml(booking.city)}, ${escapeHtml(booking.district)}, ${escapeHtml(booking.state)} — ${escapeHtml(booking.pincode)}</div>
+      <div class="label">Dispensing Licensed Pharmacy</div>
+      <div><strong>${escapeHtml(order.pharmacyName)}</strong></div>
+      <div style="font-size:13px;color:#475569;">Drug License #: ${escapeHtml(order.pharmacyLicenseNo)}</div>
+      ${
+        order.prescriptionRequired
+          ? `<div style="font-size:13px;color:#0f766e;margin-top:4px;">
+              <strong>Pharmacist Verification:</strong> ${escapeHtml(order.pharmacistReviewStatus.replace(/_/g, ' '))}
+              ${order.pharmacistName ? ` · ${escapeHtml(order.pharmacistName)} (Reg: ${escapeHtml(order.pharmacistLicenseNo)})` : ''}
+            </div>`
+          : ''
+      }
     </div>
     <div class="section">
-      <div class="label">Service &amp; Technician Details</div>
-      <div><strong>Service:</strong> ${escapeHtml(booking.serviceName)} — ${escapeHtml(booking.subServiceName)} (${escapeHtml(booking.applianceOrCleaningType)})</div>
-      <div><strong>Technician:</strong> ${escapeHtml(booking.technicianName || 'Assigned upon dispatch')} ${booking.technicianPhone ? `(${escapeHtml(booking.technicianPhone)})` : ''}</div>
-      <div><strong>Status:</strong> ${escapeHtml(booking.status.replace(/_/g, ' '))} · <strong>Payment:</strong> ${escapeHtml(booking.paymentStatus)}</div>
-      ${booking.partsReplaced ? `<div><strong>Parts Replaced:</strong> ${escapeHtml(booking.partsReplaced)}</div>` : ''}
-      ${booking.warrantyInfo ? `<div><strong>Service Warranty:</strong> ${escapeHtml(booking.warrantyInfo)}</div>` : ''}
+      <div class="label">Delivered To</div>
+      <div><strong>${escapeHtml(order.customerName)}</strong> (${escapeHtml(order.customerPhone)})</div>
+      <div style="font-size:13px;color:#475569;">${escapeHtml(order.addressLine)}, ${escapeHtml(order.city)}, ${escapeHtml(order.district)}, ${escapeHtml(order.state)} — ${escapeHtml(order.pincode)}</div>
     </div>
     <table>
-      <thead><tr><th>Description</th><th>Amount</th></tr></thead>
+      <thead><tr><th>Medicine</th><th>Qty × Price</th><th>Amount</th></tr></thead>
       <tbody>
-        <tr><td>${escapeHtml(booking.subServiceName)} (Base Service Charge)</td><td>${escapeHtml(formatINR(booking.minimumPrice))}</td></tr>
-        <tr><td>Approved Additional Parts / Labor</td><td>${escapeHtml(formatINR(booking.additionalCharges))}</td></tr>
-        ${booking.discountAmount > 0 ? `<tr><td>Promo Discount (${escapeHtml(booking.promoCode || 'OFFER')})</td><td>-${escapeHtml(formatINR(booking.discountAmount))}</td></tr>` : ''}
-        ${memberDisc > 0 ? `<tr><td>SERVEON PLUS Member Savings</td><td>-${escapeHtml(formatINR(memberDisc))}</td></tr>` : ''}
-        <tr class="total-row"><td>Total Payable / Paid</td><td>${escapeHtml(formatINR(booking.estimatedTotal || netPayable))}</td></tr>
+        ${itemRows}
+        ${mrpSavings > 0 ? `<tr><td colspan="2">Pharmacy Discount vs Legal MRP (${escapeHtml(formatINR(order.mrpTotalINR))})</td><td>-${escapeHtml(formatINR(mrpSavings))}</td></tr>` : ''}
+        <tr><td colspan="2">Delivery (${escapeHtml(order.deliveryTier)} · ${escapeHtml(order.estimatedDeliveryLabel)})</td><td>${order.plusDeliveryWaived ? 'FREE (PLUS)' : escapeHtml(formatINR(order.deliveryChargeINR))}</td></tr>
+        ${order.discountAmount > 0 ? `<tr><td colspan="2">Promo / Member Savings (${escapeHtml(order.promoCode || 'HEALTH')})</td><td>-${escapeHtml(formatINR(order.discountAmount))}</td></tr>` : ''}
+        <tr class="total-row"><td colspan="2">Total Payable / Paid (${escapeHtml(order.paymentStatus.toUpperCase())})</td><td>${escapeHtml(formatINR(order.finalAmountINR))}</td></tr>
       </tbody>
     </table>
-    ${booking.receiptNumber ? `<p style="font-size:13px;margin-top:16px;"><strong>Receipt #:</strong> ${escapeHtml(booking.receiptNumber)}</p>` : ''}
-    <div class="footer">SERVEON Verified Doorstep Care · Computer-generated service invoice</div>
+    <div class="footer">MEDICARE PLUS Verified Pharmacy Network · Prices strictly at or below legal MRP · Computer-generated pharmacy bill</div>
   `;
-  triggerHtmlDownload(`${invoiceNo}.html`, `SERVEON Invoice ${invoiceNo}`, body);
+  triggerHtmlDownload(`${invoiceNo}.html`, `MEDICARE PLUS Pharmacy Invoice ${invoiceNo}`, body);
 }
 
 export function downloadPaymentReceipt(tx: PaymentTransaction, descriptionLabel?: string): void {
-  const title = `SERVEON Receipt ${tx.receiptNumber || tx.id}`;
-  const isDemoReceipt =
-    tx.gatewayOrderId?.startsWith('order_DIGIFEST_') ||
-    tx.gatewayPaymentId?.startsWith('pay_DIGIFEST_') ||
-    tx.id.startsWith('TXN-DEMO-');
+  const title = `MEDICARE PLUS Receipt ${tx.receiptNumber || tx.id}`;
   const defaultPurposeLabel =
     tx.purpose === 'membership'
-      ? `SERVEON PLUS Membership (${tx.membershipPlanId || 'Plan'})`
+      ? `MEDICARE PLUS Healthcare Membership (${tx.membershipPlanId || 'Plan'})`
       : tx.purpose === 'doctor_appointment'
         ? `Doctor Consultation (${tx.bookingId})`
-        : `Home Service Booking (${tx.bookingId})`;
+        : `Pharmacy Medicine Order (${tx.bookingId})`;
   const body = `
     <div class="header">
       <div>
-        <div class="brand">SERVEON</div>
-        <div style="font-size:13px;color:#475569;margin-top:4px;">${
-          isDemoReceipt
-            ? 'Digi Fest Demo Payment Receipt (No Real Charge)'
-            : 'Official Payment Receipt'
-        }</div>
+        <div class="brand">MEDICARE PLUS</div>
+        <div style="font-size:13px;color:#475569;margin-top:4px;">Official Healthcare &amp; Pharmacy Payment Receipt</div>
       </div>
       <div class="meta">
         <div><strong>Receipt #:</strong> ${escapeHtml(tx.receiptNumber || tx.id)}</div>
@@ -232,13 +233,6 @@ export function downloadPaymentReceipt(tx: PaymentTransaction, descriptionLabel?
         <div><strong>Status:</strong> ${escapeHtml(tx.status.toUpperCase())}</div>
       </div>
     </div>
-    ${
-      isDemoReceipt
-        ? `<div style="margin-bottom:16px;padding:10px 14px;border-radius:12px;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;font-size:12px;font-weight:700;">
-            DIGI FEST PRESENTATION DEMO RECEIPT — Simulated flow without processing real money.
-          </div>`
-        : ''
-    }
     <div class="section">
       <div class="label">Customer</div>
       <div><strong>${escapeHtml(tx.customerName)}</strong> · ${escapeHtml(tx.customerEmail)}</div>
@@ -251,108 +245,22 @@ export function downloadPaymentReceipt(tx: PaymentTransaction, descriptionLabel?
     <table>
       <thead><tr><th>Charge Component</th><th>Amount (INR)</th></tr></thead>
       <tbody>
-        <tr><td>${tx.purpose === 'doctor_appointment' ? 'Consultation Fee' : 'Service / Plan Charge'}</td><td>${escapeHtml(formatINR(tx.serviceCharge))}</td></tr>
-        ${tx.additionalCharges > 0 ? `<tr><td>Additional Parts / Labor</td><td>${escapeHtml(formatINR(tx.additionalCharges))}</td></tr>` : ''}
-        ${tx.discountAmount > 0 ? `<tr><td>Discounts / PLUS Savings Applied</td><td>-${escapeHtml(formatINR(tx.discountAmount))}</td></tr>` : ''}
+        <tr><td>${
+          tx.purpose === 'doctor_appointment'
+            ? 'Consultation Fee'
+            : tx.purpose === 'membership'
+              ? 'MEDICARE PLUS Plan Charge'
+              : 'Medicines Subtotal (MRP Verified)'
+        }</td><td>${escapeHtml(formatINR(tx.serviceCharge))}</td></tr>
+        ${tx.additionalCharges > 0 ? `<tr><td>Delivery Charge</td><td>${escapeHtml(formatINR(tx.additionalCharges))}</td></tr>` : ''}
+        ${tx.discountAmount > 0 ? `<tr><td>Discounts / Care Plan Savings Applied</td><td>-${escapeHtml(formatINR(tx.discountAmount))}</td></tr>` : ''}
         <tr class="total-row"><td>${tx.status === 'failed' ? 'Attempted Amount (Not Paid)' : 'Total Amount'}</td><td>${escapeHtml(formatINR(tx.finalAmount))}</td></tr>
         ${tx.refundAmount > 0 ? `<tr><td>Refunded Amount (${escapeHtml(tx.refundReason || 'Processed')})</td><td>${escapeHtml(formatINR(tx.refundAmount))}</td></tr>` : ''}
       </tbody>
     </table>
-    <div class="footer">SERVEON Payments · Card numbers, CVV, and UPI PINs are never stored by SERVEON.</div>
+    <div class="footer">MEDICARE PLUS Payments · Card numbers, CVV, and UPI PINs are never stored by MEDICARE PLUS.</div>
   `;
   triggerHtmlDownload(`${tx.receiptNumber || tx.id}.html`, title, body);
-}
-
-export function downloadWarrantyCertificate(cert: WarrantyCertificate): void {
-  const body = `
-    <div class="header">
-      <div>
-        <div class="brand">SERVEON DIGITAL WARRANTY</div>
-        <div style="font-size:13px;color:#475569;margin-top:4px;">Verified Service &amp; Spare Parts Guarantee</div>
-      </div>
-      <div class="meta">
-        <div class="badge">${escapeHtml(cert.certificateNumber)}</div>
-        <div style="margin-top:6px;"><strong>Booking ID:</strong> ${escapeHtml(cert.bookingId)}</div>
-      </div>
-    </div>
-    <div class="section">
-      <div class="label">Protected Customer &amp; Appliance</div>
-      <div><strong>${escapeHtml(cert.customerName)}</strong></div>
-      <div style="font-size:14px;color:#334155;margin-top:4px;">${escapeHtml(cert.applianceDetails)}</div>
-    </div>
-    <table>
-      <tbody>
-        <tr><td><strong>Service Performed</strong></td><td>${escapeHtml(cert.servicePerformed)}</td></tr>
-        <tr><td><strong>Parts Replaced</strong></td><td>${escapeHtml(cert.partsReplaced || 'Workmanship &amp; inspection only')}</td></tr>
-        <tr><td><strong>Assigned Technician</strong></td><td>${escapeHtml(cert.technicianName || 'SERVEON Certified Specialist')}</td></tr>
-        <tr><td><strong>Coverage Start Date</strong></td><td>${escapeHtml(cert.startDate)}</td></tr>
-        <tr><td><strong>Warranty Expiry Date</strong></td><td><strong>${escapeHtml(cert.expiryDate)}</strong></td></tr>
-      </tbody>
-    </table>
-    <div class="section" style="margin-top:18px;padding:14px;background:#f8fafc;border-radius:12px;border:1px solid #e2e8f0;">
-      <div class="label">Coverage Terms &amp; Conditions</div>
-      <div style="font-size:13px;color:#334155;line-height:1.5;">${escapeHtml(cert.terms)}</div>
-    </div>
-    <div class="footer">Issued by SERVEON Admin (${escapeHtml(cert.issuedByEmail)}) · Present Certificate # ${escapeHtml(cert.certificateNumber)} when requesting warranty support.</div>
-  `;
-  triggerHtmlDownload(`${cert.certificateNumber}.html`, `SERVEON Warranty ${cert.certificateNumber}`, body);
-}
-
-export function downloadAppliancePassport(
-  appliance: ApplianceRecord,
-  linkedBookings: BookingRecord[],
-  linkedCerts: WarrantyCertificate[]
-): void {
-  const rows = linkedBookings
-    .map(
-      (b) =>
-        `<tr><td>${escapeHtml(b.preferredDate)}</td><td>${escapeHtml(b.subServiceName)}</td><td>${escapeHtml(b.partsReplaced || 'Standard servicing')}</td><td>${escapeHtml(b.technicianName || 'Assigned')}</td></tr>`
-    )
-    .join('');
-
-  const certRows = linkedCerts
-    .map(
-      (c) =>
-        `<li><strong>${escapeHtml(c.certificateNumber)}</strong> — valid until ${escapeHtml(c.expiryDate)} (${escapeHtml(c.servicePerformed)})</li>`
-    )
-    .join('');
-
-  const body = `
-    <div class="header">
-      <div>
-        <div class="brand">SERVEON APPLIANCE PASSPORT</div>
-        <div style="font-size:13px;color:#475569;margin-top:4px;">Digital Lifecycle &amp; Maintenance Log</div>
-      </div>
-      <div class="meta">
-        <div class="badge">${escapeHtml(appliance.id)}</div>
-        <div style="margin-top:6px;">Next Service: <strong>${escapeHtml(appliance.nextServiceDate || 'Not set')}</strong></div>
-      </div>
-    </div>
-    <div class="section">
-      <div class="label">Registered Unit</div>
-      <div><strong>${escapeHtml(appliance.name)}</strong> (${escapeHtml(appliance.brand)} ${escapeHtml(appliance.modelNumber)})</div>
-      ${appliance.serialNumber ? `<div style="font-size:13px;color:#475569;">Serial Number: ${escapeHtml(appliance.serialNumber)}</div>` : ''}
-      <div style="font-size:13px;color:#475569;">Purchased: ${escapeHtml(appliance.purchaseDate || 'N/A')} · Installed: ${escapeHtml(appliance.installationDate || 'N/A')} · Manufacturer Warranty Until: ${escapeHtml(appliance.warrantyExpiryDate || 'N/A')}</div>
-    </div>
-    <div class="section">
-      <div class="label">Linked SERVEON Service History (${linkedBookings.length})</div>
-      ${
-        linkedBookings.length > 0
-          ? `<table><thead><tr><th>Date</th><th>Service</th><th>Parts / Work</th><th>Technician</th></tr></thead><tbody>${rows}</tbody></table>`
-          : `<div style="font-size:13px;color:#64748b;">No SERVEON service bookings linked to this appliance yet.</div>`
-      }
-    </div>
-    <div class="section">
-      <div class="label">Issued Digital Warranty Certificates (${linkedCerts.length})</div>
-      ${
-        linkedCerts.length > 0
-          ? `<ul style="font-size:13px;color:#334155;padding-left:18px;">${certRows}</ul>`
-          : `<div style="font-size:13px;color:#64748b;">No issued SERVEON warranty certificates linked yet.</div>`
-      }
-    </div>
-    <div class="footer">SERVEON Home Care Digital Passport · Generated on ${new Date().toISOString().slice(0, 10)}</div>
-  `;
-  triggerHtmlDownload(`PASSPORT-${appliance.id}.html`, `SERVEON Passport - ${appliance.name}`, body);
 }
 
 export function exportServeonBackup(filename: string, payload: unknown): void {
@@ -368,146 +276,278 @@ export function exportServeonBackup(filename: string, payload: unknown): void {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-export interface HomeHealthResult {
-  score: number;
-  status: 'Excellent' | 'Good' | 'Needs Attention' | 'Maintenance Overdue';
-  onScheduleCount: number;
-  dueSoonCount: number;
-  overdueCount: number;
-  activeWarrantyCount: number;
-  completedServicesCount: number;
-  breakdownSummary: string;
+export function haversineDistanceKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c * 10) / 10;
 }
 
-export function computeHomeHealthScore(
-  appliances: ApplianceRecord[],
-  bookings: BookingRecord[],
-  warranties: WarrantyCertificate[]
-): HomeHealthResult {
-  const completedBookings = bookings.filter((b) => b.status === 'completed');
-  const activeCerts = warranties.filter((w) => daysUntilIso(w.expiryDate) >= 0);
+export function formatStraightLineKm(km: number | null | undefined): string {
+  if (typeof km !== 'number' || !Number.isFinite(km)) return '';
+  if (km < 1) return `~${Math.max(100, Math.round(km * 1000))} m`;
+  return `~${km.toFixed(1)} km`;
+}
 
-  if (appliances.length === 0) {
-    return {
-      score: completedBookings.length > 0 ? 78 : 70,
-      status: 'Good',
-      onScheduleCount: 0,
-      dueSoonCount: 0,
-      overdueCount: 0,
-      activeWarrantyCount: activeCerts.length,
-      completedServicesCount: completedBookings.length,
-      breakdownSummary: 'Register your home appliances to calculate unit-by-unit maintenance readiness.',
-    };
+export function parseHospitalCoordinates(
+  coords?: string
+): { lat: number; lng: number } | null {
+  if (!coords || typeof coords !== 'string') return null;
+  const parts = coords.split(',').map((s) => Number(s.trim()));
+  if (parts.length !== 2) return null;
+  const [lat, lng] = parts;
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return null;
+  }
+  return { lat, lng };
+}
+
+export function getHospitalOpenStatus(
+  visitingHours?: string
+): { label: string; isOpenNow: boolean | null } {
+  const clean = (visitingHours || '').trim();
+  if (!clean) {
+    return { label: 'Check hospital hours', isOpenNow: null };
+  }
+  if (/24\s*[×x*]\s*7|24\s*hours/i.test(clean)) {
+    return { label: '24×7 Open', isOpenNow: true };
   }
 
-  let totalUnitPoints = 0;
-  let onScheduleCount = 0;
-  let dueSoonCount = 0;
-  let overdueCount = 0;
-  let validMfgWarranties = 0;
-
-  appliances.forEach((app) => {
-    const dueDays = daysUntilIso(app.customReminderDate || app.nextServiceDate);
-    if (dueDays < 0) {
-      overdueCount += 1;
-      totalUnitPoints += 35;
-    } else if (dueDays <= 14) {
-      dueSoonCount += 1;
-      totalUnitPoints += 74;
-    } else {
-      onScheduleCount += 1;
-      totalUnitPoints += 94;
-    }
-    if (app.warrantyExpiryDate && daysUntilIso(app.warrantyExpiryDate) >= 0) {
-      validMfgWarranties += 1;
-    }
-  });
-
-  const baseAvg = totalUnitPoints / appliances.length;
-  const warrantyBonus = Math.min(6, (activeCerts.length + validMfgWarranties) * 2);
-  const historyBonus = Math.min(4, completedBookings.length * 1.5);
-  const score = Math.max(15, Math.min(100, Math.round(baseAvg + warrantyBonus + historyBonus)));
-
-  let status: HomeHealthResult['status'] = 'Excellent';
-  if (overdueCount > 0 && score < 60) {
-    status = 'Maintenance Overdue';
-  } else if (score < 74 || overdueCount > 0) {
-    status = 'Needs Attention';
-  } else if (score < 88) {
-    status = 'Good';
+  const timeRangeMatch = clean.match(
+    /(\d{1,2}):(\d{2})\s*(AM|PM)\s*[–\-to]+\s*(\d{1,2}):(\d{2})\s*(AM|PM)/i
+  );
+  if (!timeRangeMatch) {
+    return { label: 'Confirm OPD hours', isOpenNow: null };
   }
 
-  return {
-    score,
-    status,
-    onScheduleCount,
-    dueSoonCount,
-    overdueCount,
-    activeWarrantyCount: activeCerts.length + validMfgWarranties,
-    completedServicesCount: completedBookings.length,
-    breakdownSummary: `${onScheduleCount} on schedule, ${dueSoonCount} due soon, ${overdueCount} overdue across ${appliances.length} registered units.`,
+  const toMinutes = (hhStr: string, mmStr: string, mer: string): number => {
+    let h = Number(hhStr) % 12;
+    if (mer.toUpperCase() === 'PM') h += 12;
+    return h * 60 + Number(mmStr);
   };
+
+  const now = new Date();
+  const isMonSat = /mon\s*[–\-]\s*sat/i.test(clean);
+  if (isMonSat && now.getDay() === 0) {
+    return { label: 'OPD closed today (Sun)', isOpenNow: false };
+  }
+
+  const startMins = toMinutes(timeRangeMatch[1], timeRangeMatch[2], timeRangeMatch[3]);
+  const endMins = toMinutes(timeRangeMatch[4], timeRangeMatch[5], timeRangeMatch[6]);
+  const currentMins = now.getHours() * 60 + now.getMinutes();
+
+  if (currentMins >= startMins && currentMins <= endMins) {
+    return { label: 'OPD Open Now', isOpenNow: true };
+  }
+  return { label: 'OPD Closed Now', isOpenNow: false };
 }
 
-export function getGreetingCopy(lang: LanguageCode): {
+export function triggerBrowserNotification(title: string, body: string, tag?: string): boolean {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
+  try {
+    new Notification(title, {
+      body,
+      tag: tag || 'medicare-plus-appointment-reminder',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface ServeonUiCopy {
   greeting: string;
+  homeSubtitle: string;
   searchPlaceholder: string;
   navHome: string;
-  navServices: string;
-  navBookings: string;
-  navHomeCare: string;
+  navPharmacy: string;
+  navEmergency: string;
+  navOrders: string;
   navAccount: string;
-} {
+  upcomingAppointments: string;
+  noUpcomingAppointments: string;
+  bookAppointmentCta: string;
+  nearbyHospitals: string;
+  sortNearest: string;
+  allHospitalsCta: string;
+  viewDetails: string;
+  getDirections: string;
+  medicalSpecialities: string;
+  savedAndRecentHospitals: string;
+  pharmacyCardTitle: string;
+  pharmacyCardSubtitle: string;
+  openPharmacyCta: string;
+  scanRxCta: string;
+  emergencyAssistanceTitle: string;
+  labsAndPackagesTitle: string;
+  call112: string;
+  reminderActiveLabel: string;
+}
+
+export function getGreetingCopy(lang: LanguageCode): ServeonUiCopy {
   switch (lang) {
     case 'हिन्दी':
       return {
-        greeting: 'आज आपको किस सेवा की आवश्यकता है?',
-        searchPlaceholder: 'AC सर्विस, सोफा क्लीनिंग, फ्रिज खोजें...',
+        greeting: 'केरल क्लिनिकल स्वास्थ्य और फ़ार्मेसी',
+        homeSubtitle: 'अस्पताल खोजें, अपॉइंटमेंट प्रबंधित करें, और सत्यापित दवाइयाँ मँगवाएँ',
+        searchPlaceholder: 'अस्पताल, डॉक्टर, विशेषज्ञता या लैब खोजें...',
         navHome: 'होम',
-        navServices: 'सेवाएँ',
-        navBookings: 'बुकिंग',
-        navHomeCare: 'होम केयर',
+        navPharmacy: 'फ़ार्मेसी',
+        navEmergency: 'इमरजेंसी',
+        navOrders: 'ऑर्डर',
         navAccount: 'खाता',
+        upcomingAppointments: 'आगामी अपॉइंटमेंट',
+        noUpcomingAppointments: 'अभी कोई आगामी अपॉइंटमेंट बुक नहीं है।',
+        bookAppointmentCta: 'डॉक्टर अपॉइंटमेंट बुक करें',
+        nearbyHospitals: 'नज़दीकी और सत्यापित अस्पताल',
+        sortNearest: 'नज़दीकी क्रम',
+        allHospitalsCta: 'सभी अस्पताल देखें',
+        viewDetails: 'विवरण देखें',
+        getDirections: 'दिशा-निर्देश',
+        medicalSpecialities: 'चिकित्सा विशेषज्ञताएँ',
+        savedAndRecentHospitals: 'सहेजे और हाल में देखे गए अस्पताल',
+        pharmacyCardTitle: 'MEDICARE PLUS फ़ार्मेसी',
+        pharmacyCardSubtitle: 'लाइसेंस प्राप्त फ़ार्मेसी से दवा होम डिलीवरी और प्रिस्क्रिप्शन जाँच',
+        openPharmacyCta: 'फ़ार्मेसी खोलें',
+        scanRxCta: 'प्रिस्क्रिप्शन जाँचें',
+        emergencyAssistanceTitle: 'आपातकालीन और एम्बुलेंस सहायता',
+        labsAndPackagesTitle: 'लैब, स्कैन और स्वास्थ्य पैकेज',
+        call112: '112 कॉल करें',
+        reminderActiveLabel: 'रिमाइंडर सक्रिय',
       };
     case 'ಕನ್ನಡ':
       return {
-        greeting: 'ಇಂದು ನಿಮಗೆ ಯಾವ ಸೇವೆ ಬೇಕಾಗಿದೆ?',
-        searchPlaceholder: 'AC ಸರ್ವಿಸ್, ಸೋಫಾ ಕ್ಲೀನಿಂಗ್ ಹುಡುಕಿ...',
+        greeting: 'ಔಷಧಿಗಳು ಮತ್ತು ತುರ್ತು ಆರೋಗ್ಯ ನೆರವು',
+        homeSubtitle: 'ಆಸ್ಪತ್ರೆಗಳು, ವೈದ್ಯರ ಭೇಟಿ ಮತ್ತು ಪರಿಶೀಲಿಸಿದ ಫಾರ್ಮಸಿ ಸೇವೆಗಳು',
+        searchPlaceholder: 'ಆಸ್ಪತ್ರೆ, ವೈದ್ಯರು, ವಿಭಾಗ ಅಥವಾ ಲ್ಯಾಬ್ ಹುಡುಕಿ...',
         navHome: 'ಹೋಮ್',
-        navServices: 'ಸೇವೆಗಳು',
-        navBookings: 'ಬುಕಿಂಗ್',
-        navHomeCare: 'ಹೋಮ್ ಕೇರ್',
+        navPharmacy: 'ಫಾರ್ಮಸಿ',
+        navEmergency: 'ತುರ್ತು',
+        navOrders: 'ಆರ್ಡರ್‌ಗಳು',
         navAccount: 'ಖಾತೆ',
+        upcomingAppointments: 'ಮುಂಬರುವ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್‌ಗಳು',
+        noUpcomingAppointments: 'ಯಾವುದೇ ಮುಂಬರುವ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಇಲ್ಲ.',
+        bookAppointmentCta: 'ವೈದ್ಯರನ್ನು ಬುಕ್ ಮಾಡಿ',
+        nearbyHospitals: 'ಹತ್ತಿರದ ಮತ್ತು ಪರಿಶೀಲಿಸಿದ ಆಸ್ಪತ್ರೆಗಳು',
+        sortNearest: 'ಹತ್ತಿರದ ಕ್ರಮ',
+        allHospitalsCta: 'ಎಲ್ಲಾ ಆಸ್ಪತ್ರೆಗಳು',
+        viewDetails: 'ವಿವರಗಳು',
+        getDirections: 'ದಿಕ್ಕುಗಳು',
+        medicalSpecialities: 'ವೈದ್ಯಕೀಯ ವಿಭಾಗಗಳು',
+        savedAndRecentHospitals: 'ಉಳಿಸಿದ ಮತ್ತು ಇತ್ತೀಚಿನ ಆಸ್ಪತ್ರೆಗಳು',
+        pharmacyCardTitle: 'MEDICARE PLUS ಫಾರ್ಮಸಿ',
+        pharmacyCardSubtitle: 'ಪರವಾನಗಿ ಪಡೆದ ಔಷಧಿ ವಿತರಣೆ ಮತ್ತು ಪ್ರಿಸ್ಕ್ರಿಪ್ಷನ್ ಪರಿಶೀಲನೆ',
+        openPharmacyCta: 'ಫಾರ್ಮಸಿ ತೆರೆಯಿರಿ',
+        scanRxCta: 'ಪ್ರಿಸ್ಕ್ರಿಪ್ಷನ್ ಪರಿಶೀಲಿಸಿ',
+        emergencyAssistanceTitle: 'ತುರ್ತು ಮತ್ತು ಆಂಬ್ಯುಲೆನ್ಸ್ ನೆರವು',
+        labsAndPackagesTitle: 'ಲ್ಯಾಬ್‌ಗಳು ಮತ್ತು ಆರೋಗ್ಯ ಪ್ಯಾಕೇಜ್‌ಗಳು',
+        call112: '112 ಕರೆ ಮಾಡಿ',
+        reminderActiveLabel: 'ಜ್ಞಾಪನೆ ಸಕ್ರಿಯ',
       };
     case 'தமிழ்':
       return {
-        greeting: 'இன்று உங்களுக்கு என்ன சேவை தேவை?',
-        searchPlaceholder: 'AC சர்வீஸ், சோபா கிளீனிங் தேடுங்கள்...',
+        greeting: 'மருந்துகள் மற்றும் அவசர மருத்துவ உதவி',
+        homeSubtitle: 'மருத்துவமனைகள், மருத்துவர் நேரம் மற்றும் சரிபார்க்கப்பட்ட மருந்தகம்',
+        searchPlaceholder: 'மருத்துவமனை, மருத்துவர், பிரிவு அல்லது ஆய்வகம் தேடுங்கள்...',
         navHome: 'முகப்பு',
-        navServices: 'சேவைகள்',
-        navBookings: 'முன்பதிவு',
-        navHomeCare: 'ஹோம் கேர்',
+        navPharmacy: 'மருந்தகம்',
+        navEmergency: 'அவசரம்',
+        navOrders: 'ஆர்டர்கள்',
         navAccount: 'கணக்கு',
+        upcomingAppointments: 'வரவிருக்கும் சந்திப்புகள்',
+        noUpcomingAppointments: 'வரவிருக்கும் மருத்துவர் சந்திப்புகள் இல்லை.',
+        bookAppointmentCta: 'மருத்துவர் நேரம் பதிவு செய்க',
+        nearbyHospitals: 'அருகிலுள்ள & சரிபார்க்கப்பட்ட மருத்துவமனைகள்',
+        sortNearest: 'அருகிலுள்ளவை',
+        allHospitalsCta: 'அனைத்து மருத்துவமனைகள்',
+        viewDetails: 'விவரங்கள்',
+        getDirections: 'வழிகாட்டுதல்',
+        medicalSpecialities: 'மருத்துவப் பிரிவுகள்',
+        savedAndRecentHospitals: 'சேமித்த & சமீபத்திய மருத்துவமனைகள்',
+        pharmacyCardTitle: 'MEDICARE PLUS மருந்தகம்',
+        pharmacyCardSubtitle: 'உரிமம் பெற்ற மருந்தக வீட்டு விநியோகம் & மருந்துச்சீட்டு சரிபார்ப்பு',
+        openPharmacyCta: 'மருந்தகம் திற',
+        scanRxCta: 'மருந்துச்சீட்டு சரிபார்',
+        emergencyAssistanceTitle: 'அவசர & ஆம்புலன்ஸ் உதவி',
+        labsAndPackagesTitle: 'ஆய்வகங்கள் & சுகாதார தொகுப்புகள்',
+        call112: '112 அழைக்கவும்',
+        reminderActiveLabel: 'நினைவூட்டல் இயக்கம்',
       };
     case 'മലയാളം':
       return {
-        greeting: 'ഇന്ന് നിങ്ങൾക്ക് ഏത് സേവനമാണ് വേണ്ടത്?',
-        searchPlaceholder: 'AC സർവീസ്, സോഫാ ക്ലീനിംഗ് തിരയുക...',
+        greeting: 'കേരള ക്ലിനിക്കൽ ആരോഗ്യസേവനവും ഫാർമസിയും',
+        homeSubtitle: 'ആശുപത്രികൾ കണ്ടെത്തുക, അപ്പോയിന്റ്മെന്റുകൾ കാണുക, മരുന്നുകൾ ഓർഡർ ചെയ്യുക',
+        searchPlaceholder: 'ആശുപത്രി, ഡോക്ടർ, വിഭാഗം അല്ലെങ്കിൽ ലാബ് തിരയുക...',
         navHome: 'ഹോം',
-        navServices: 'സേവനങ്ങൾ',
-        navBookings: 'ബുക്കിംഗ്',
-        navHomeCare: 'ഹോം കെയർ',
+        navPharmacy: 'ഫാർമസി',
+        navEmergency: 'അടിയന്തരം',
+        navOrders: 'ഓർഡറുകൾ',
         navAccount: 'അക്കൗണ്ട്',
+        upcomingAppointments: 'വരാനിരിക്കുന്ന അപ്പോയിന്റ്മെന്റുകൾ',
+        noUpcomingAppointments: 'വരാനിരിക്കുന്ന അപ്പോയിന്റ്മെന്റുകൾ ഒന്നുമില്ല.',
+        bookAppointmentCta: 'ഡോക്ടറെ ബുക്ക് ചെയ്യുക',
+        nearbyHospitals: 'അടുത്തുള്ളതും സ്ഥിരീകരിച്ചതുമായ ആശുപത്രികൾ',
+        sortNearest: 'അടുത്തുള്ള ക്രമം',
+        allHospitalsCta: 'എല്ലാ ആശുപത്രികളും',
+        viewDetails: 'വിവരങ്ങൾ',
+        getDirections: 'വഴി കാണുക',
+        medicalSpecialities: 'ചികിത്സാ വിഭാഗങ്ങൾ',
+        savedAndRecentHospitals: 'സേവ് ചെയ്തതും അടുത്തിടെ കണ്ടതുമായ ആശുപത്രികൾ',
+        pharmacyCardTitle: 'MEDICARE PLUS ഫാർമസി',
+        pharmacyCardSubtitle: 'അംഗീകൃത ഫാർമസിയിൽ നിന്നുള്ള മരുന്ന് വിതരണവും പ്രിസ്ക്രിപ്ഷൻ പരിശോധനയും',
+        openPharmacyCta: 'ഫാർമസി തുറക്കുക',
+        scanRxCta: 'പ്രിസ്ക്രിപ്ഷൻ പരിശോധിക്കുക',
+        emergencyAssistanceTitle: 'അടിയന്തര സഹായവും ആംബുലൻസും',
+        labsAndPackagesTitle: 'ലാബുകൾ, സ്കാൻ, ആരോഗ്യ പാക്കേജുകൾ',
+        call112: '112 വിളിക്കുക',
+        reminderActiveLabel: 'റിമൈൻഡർ സജീവം',
       };
     default:
       return {
-        greeting: 'What do you need help with today?',
-        searchPlaceholder: 'Search AC repair, sofa cleaning, CCTV...',
+        greeting: 'Clinical care, hospitals & verified pharmacy',
+        homeSubtitle: 'Find verified Kerala hospitals, manage doctor visits, and access licensed pharmacy care',
+        searchPlaceholder: 'Search hospitals, doctors, specialities, or labs...',
         navHome: 'Home',
-        navServices: 'Services',
-        navBookings: 'Bookings',
-        navHomeCare: 'Home Care',
+        navPharmacy: 'Pharmacy',
+        navEmergency: 'Emergency',
+        navOrders: 'Orders',
         navAccount: 'Account',
+        upcomingAppointments: 'Upcoming Appointments',
+        noUpcomingAppointments: 'No upcoming doctor appointments scheduled.',
+        bookAppointmentCta: 'Book Doctor Visit',
+        nearbyHospitals: 'Nearby & Verified Hospitals',
+        sortNearest: 'Sort Nearest',
+        allHospitalsCta: 'View All Hospitals',
+        viewDetails: 'View Details',
+        getDirections: 'Get Directions',
+        medicalSpecialities: 'Medical Specialities',
+        savedAndRecentHospitals: 'Saved & Recently Viewed Hospitals',
+        pharmacyCardTitle: 'MEDICARE PLUS Pharmacy',
+        pharmacyCardSubtitle: 'Home medicine delivery with licensed pharmacist & Rx check verification',
+        openPharmacyCta: 'Open Pharmacy',
+        scanRxCta: 'Verify Rx Photo',
+        emergencyAssistanceTitle: 'Emergency & Ambulance Support',
+        labsAndPackagesTitle: 'Diagnostic Labs & Preventive Packages',
+        call112: 'Call 112',
+        reminderActiveLabel: 'Reminder On',
       };
   }
 }

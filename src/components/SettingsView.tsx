@@ -8,13 +8,13 @@ import {
   KeyRound,
   Lock,
   Palette,
-  Sparkles,
   Volume2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useServeon } from '../context/ServeonContext';
 import type { LanguageCode, ThemeMode } from '../types';
+import { BrandLogo } from './BrandLogo';
 
 interface SettingsViewProps {
   onBack: () => void;
@@ -22,6 +22,7 @@ interface SettingsViewProps {
 
 const LANGUAGES: { code: LanguageCode; subtitle: string }[] = [
   { code: 'English', subtitle: 'Default international English' },
+  { code: 'മലയാളം', subtitle: 'Malayalam interface greeting & nav' },
   { code: 'हिन्दी', subtitle: 'Hindi interface greeting & nav' },
   { code: 'ಕನ್ನಡ', subtitle: 'Kannada interface greeting & nav' },
   { code: 'தமிழ்', subtitle: 'Tamil interface greeting & nav' },
@@ -33,6 +34,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
     profile,
     setTheme,
     updatePreferences,
+    appointmentRemindersEnabled,
+    setAppointmentRemindersEnabled,
+    notificationPermission,
+    requestBrowserNotificationPermission,
     clearLocalCache,
     showToast,
     playTap,
@@ -110,7 +115,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
       transition={{ duration: 0.22 }}
       className="space-y-6 pb-8 max-w-3xl mx-auto"
     >
-      {/* Header */}
       <div className="flex items-center gap-3 pt-1">
         <button
           type="button"
@@ -131,7 +135,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         </div>
       </div>
 
-      {/* Appearance & Themes with Live Preview */}
       <section className="liquid-glass-strong liquid-specular-card rounded-3xl p-5 sm:p-6 space-y-4">
         <div className="flex items-center gap-2.5">
           <Palette className="w-5 h-5 text-sky-600 dark:text-sky-400" />
@@ -157,7 +160,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                     : 'bg-white/45 dark:bg-white/5 border-black/5 dark:border-white/10 hover:bg-white/75 dark:hover:bg-white/10'
                 }`}
               >
-                {/* Live Theme Preview Box */}
                 <div
                   className={`w-full h-24 rounded-2xl p-2.5 flex flex-col justify-between border border-black/10 dark:border-white/15 ${t.previewBg}`}
                 >
@@ -168,8 +170,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   <div
                     className={`rounded-xl px-2.5 py-2 border text-[10px] font-medium flex items-center justify-between ${t.previewCard}`}
                   >
-                    <span>SERVEON Glass</span>
-                    <span>₹599</span>
+                    <span>MEDICARE PLUS Pharmacy</span>
+                    <span>₹34</span>
                   </div>
                 </div>
 
@@ -192,7 +194,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         </div>
       </section>
 
-      {/* Notifications & Sound */}
       <section className="liquid-glass rounded-3xl p-5 sm:p-6 divide-y divide-black/5 dark:divide-white/10">
         <div className="pb-3 flex items-center gap-2.5">
           <Bell className="w-5 h-5 text-sky-600 dark:text-sky-400" />
@@ -201,19 +202,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
         <ToggleRow
           label="Notifications"
-          desc="Enable in-app and real-time service alerts"
+          desc="Enable in-app pharmacy & order alerts"
           checked={profile.notificationsEnabled}
           onChange={(v) => void updatePreferences({ notificationsEnabled: v })}
         />
         <ToggleRow
-          label="Booking updates"
-          desc="Technician assignment, arrival & completion alerts"
+          label="Order & Rx status updates"
+          desc="Pharmacist review, packing & delivery arrival alerts"
           checked={profile.bookingUpdatesEnabled}
           onChange={(v) => void updatePreferences({ bookingUpdatesEnabled: v })}
         />
         <ToggleRow
-          label="Promotional notifications"
-          desc="Seasonal maintenance reminders & discount codes"
+          label="Health & PLUS offers"
+          desc="Medicine discount codes & preventive checkup alerts"
           checked={profile.promoNotificationsEnabled}
           onChange={(v) => void updatePreferences({ promoNotificationsEnabled: v })}
         />
@@ -223,16 +224,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
           checked={profile.soundEffectsEnabled}
           onChange={(v) => void updatePreferences({ soundEffectsEnabled: v })}
         />
+        <ToggleRow
+          label="Appointment Reminders"
+          desc="Notify in-app & via browser notifications for visits scheduled today or tomorrow"
+          checked={appointmentRemindersEnabled}
+          onChange={(v) => setAppointmentRemindersEnabled(v)}
+        />
+        <div className="pt-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Browser Notification Permission</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {notificationPermission === 'granted'
+                ? 'Browser notifications allowed for this tab (background web-push server is not active).'
+                : notificationPermission === 'denied'
+                  ? 'Blocked in browser settings — in-app notification centre alerts remain active.'
+                  : notificationPermission === 'unsupported'
+                    ? 'Browser Notifications API unsupported here — in-app notification centre alerts remain active.'
+                    : 'Allow browser alerts when requesting appointment reminders.'}
+            </p>
+          </div>
+          {notificationPermission !== 'granted' && notificationPermission !== 'unsupported' && (
+            <button
+              type="button"
+              onClick={() => void requestBrowserNotificationPermission()}
+              className="px-4 min-h-[40px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shrink-0"
+            >
+              Enable Browser Alerts
+            </button>
+          )}
+        </div>
       </section>
 
-      {/* Language Selection */}
       <section className="liquid-glass rounded-3xl p-5 sm:p-6 space-y-3.5">
         <div className="flex items-center gap-2.5">
           <Globe className="w-5 h-5 text-sky-600 dark:text-sky-400" />
           <div>
             <h2 className="font-display font-bold text-lg">Language Selection</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Updates greeting &amp; primary navigation labels across SERVEON
+              Updates greeting &amp; primary navigation labels across MEDICARE PLUS
             </p>
           </div>
         </div>
@@ -267,7 +296,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         </div>
       </section>
 
-      {/* Privacy, Password & App Info */}
       <section className="liquid-glass rounded-3xl p-3 sm:p-4 divide-y divide-black/5 dark:divide-white/10">
         <button
           type="button"
@@ -294,7 +322,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         >
           <span className="flex items-center gap-3 text-sm font-medium">
             <KeyRound className="w-4.5 h-4.5 text-sky-600 dark:text-sky-400" />
-            Change password &amp; security
+            Account security
           </span>
           <span className="text-xs text-slate-500">Google OAuth</span>
         </button>
@@ -311,11 +339,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <Info className="w-4.5 h-4.5 text-sky-600 dark:text-sky-400" />
             App &amp; version information
           </span>
-          <span className="font-mono-num text-xs text-slate-500">v2.4.0</span>
+          <span className="font-mono-num text-xs text-slate-500">v3.0.0</span>
         </button>
       </section>
 
-      {/* Modals */}
       <AnimatePresence>
         {modal && (
           <motion.div
@@ -337,8 +364,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   {modal === 'privacy'
                     ? 'Privacy Settings'
                     : modal === 'password'
-                    ? 'Password & Security'
-                    : 'App Information'}
+                      ? 'Password & Security'
+                      : 'App Information'}
                 </h3>
                 <button
                   type="button"
@@ -352,7 +379,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               {modal === 'privacy' && (
                 <div className="space-y-4 text-sm text-slate-600 dark:text-slate-300">
                   <p>
-                    Your addresses, phone number, and bookings are stored privately under your authenticated account and never shared with third-party ad networks.
+                    Your delivery addresses, prescription uploads, and orders are protected under private owner-only rules and used solely for pharmacy verification and delivery.
                   </p>
                   <button
                     type="button"
@@ -362,7 +389,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                     }}
                     className="w-full min-h-[44px] rounded-2xl bg-rose-500/15 text-rose-600 dark:text-rose-400 font-semibold text-sm"
                   >
-                    Reset Local Offline Preferences
+                    Reset Local Cache &amp; Cart
                   </button>
                 </div>
               )}
@@ -372,28 +399,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   <p>
                     {user
                       ? `Your account (${user.email}) uses passwordless Google Authentication with verified session protection.`
-                      : 'Sign in with your Google Account to protect your bookings with verified authentication.'}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    To update your password or 2-step verification, manage security directly in your Google Account settings.
+                      : 'Sign in with your Google Account to protect your pharmacy orders and appointments.'}
                   </p>
                 </div>
               )}
 
               {modal === 'appinfo' && (
-                <div className="space-y-2.5 text-sm">
-                  <div className="flex items-center gap-2 text-sky-600 dark:text-sky-400 font-semibold">
-                    <Sparkles className="w-4 h-4" />
-                    SERVEON Home Services Platform
+                <div className="space-y-3 text-sm">
+                  <div className="flex items-center gap-2.5 text-slate-900 dark:text-white font-semibold">
+                    <BrandLogo size="sm" />
+                    <div>
+                      <p className="font-display font-bold">MEDICARE PLUS</p>
+                      <p className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                        Hospitals, Pharmacy &amp; Emergency Care
+                      </p>
+                    </div>
                   </div>
-                  <div className="rounded-2xl bg-white/50 dark:bg-white/5 p-3.5 space-y-1.5 text-xs">
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 space-y-1.5 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-500">Version</span>
-                      <span className="font-mono-num font-semibold">2.4.0</span>
+                      <span className="font-mono-num font-semibold">3.0.0</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Design System</span>
-                      <span>Apple Liquid Glass</span>
+                      <span className="text-slate-500">Theme</span>
+                      <span className="capitalize">{profile.theme}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Active Audio</span>

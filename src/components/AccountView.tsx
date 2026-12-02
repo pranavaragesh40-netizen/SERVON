@@ -2,16 +2,15 @@ import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
   Briefcase,
-  CalendarCheck2,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   CreditCard,
   Crown,
   Download,
   Edit3,
   FileText,
-  FlaskConical,
   Heart,
   HelpCircle,
   Home,
@@ -22,13 +21,14 @@ import {
   MapPin,
   MessageSquareWarning,
   Phone,
+  Pill,
   Plus,
   RefreshCw,
   Settings,
   Shield,
   ShieldCheck,
-  Sparkles,
   Star,
+  Stethoscope,
   Trash2,
   UserRound,
   X,
@@ -38,26 +38,24 @@ import { AnimatePresence, motion } from 'motion/react';
 import { FAQ_ITEMS } from '../data/catalog';
 import { useServeon } from '../context/ServeonContext';
 import type {
-  BookingRecord,
   DoctorAppointment,
+  MedicineOrder,
   MembershipPlanConfig,
   SavedAddress,
-  ServiceItem,
 } from '../types';
 import { downloadPaymentReceipt, formatINR } from '../utils/feedback';
 import { formatCompleteAddress } from '../utils/indiaLocations';
 import { AddressForm } from './AddressForm';
 import { PaymentCheckoutModal } from './PaymentCheckoutModal';
 import { PremiumMembershipDashboard } from './PremiumMembershipDashboard';
+import { BrandLogo } from './BrandLogo';
 
 interface AccountViewProps {
   onOpenSettings: () => void;
   onOpenAdmin: () => void;
-  onOpenBookings: () => void;
-  onOpenHomeCare?: () => void;
-  onOpenDoctors?: () => void;
-  onOpenServices?: () => void;
-  onSelectService: (service: ServiceItem) => void;
+  onOpenOrders: () => void;
+  onOpenPharmacy: () => void;
+  onOpenDoctors: () => void;
 }
 
 type ModalType =
@@ -77,20 +75,17 @@ type PaymentHistoryFilter = 'all' | 'successful' | 'failed' | 'pending' | 'refun
 export const AccountView: React.FC<AccountViewProps> = ({
   onOpenSettings,
   onOpenAdmin,
-  onOpenBookings,
-  onOpenHomeCare,
+  onOpenOrders,
+  onOpenPharmacy,
   onOpenDoctors,
-  onOpenServices,
-  onSelectService,
 }) => {
   const {
     user,
     isAdmin,
     profile,
-    services,
-    bookings,
+    medicines,
+    medicineOrders,
     doctorAppointments,
-    appliances,
     paymentTransactions,
     membership,
     appConfig,
@@ -99,7 +94,8 @@ export const AccountView: React.FC<AccountViewProps> = ({
     signOutUser,
     updateProfileDetails,
     saveAddresses,
-    toggleFavouriteService,
+    toggleFavouriteMedicine,
+    addToCart,
     submitSupportTicket,
     playTap,
     showToast,
@@ -113,7 +109,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
   const [editingAddress, setEditingAddress] = useState<SavedAddress | null>(null);
   const [paymentFilter, setPaymentFilter] = useState<PaymentHistoryFilter>('all');
   const [retryCheckoutTarget, setRetryCheckoutTarget] = useState<{
-    booking?: BookingRecord;
+    medicineOrder?: MedicineOrder;
     doctorAppointment?: DoctorAppointment;
     membershipPlan?: MembershipPlanConfig;
   } | null>(null);
@@ -125,21 +121,17 @@ export const AccountView: React.FC<AccountViewProps> = ({
 
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  const completedBookings = useMemo(
-    () => bookings.filter((b) => b.status === 'completed'),
-    [bookings]
+  const deliveredOrders = useMemo(
+    () => medicineOrders.filter((o) => o.status === 'delivered'),
+    [medicineOrders]
   );
-  const cancelledBookings = useMemo(
-    () => bookings.filter((b) => b.status === 'cancelled'),
-    [bookings]
+  const cancelledOrders = useMemo(
+    () => medicineOrders.filter((o) => o.status === 'cancelled' || o.status === 'rejected'),
+    [medicineOrders]
   );
-  const favouriteServices = useMemo(
-    () => services.filter((s) => profile.favouriteServiceIds.includes(s.id)),
-    [services, profile.favouriteServiceIds]
-  );
-  const userAppliancesCount = useMemo(
-    () => (user ? appliances.filter((a) => a.userId === user.uid).length : 0),
-    [appliances, user]
+  const favouriteMedicines = useMemo(
+    () => medicines.filter((m) => profile.favouriteMedicineIds.includes(m.id)),
+    [medicines, profile.favouriteMedicineIds]
   );
 
   const filteredTransactions = useMemo(() => {
@@ -234,7 +226,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
       setTicketBody('');
       setModal(null);
     } catch {
-      // Handled via context toast / sign-in prompt
+      // Handled by context
     } finally {
       setSendingTicket(false);
     }
@@ -281,8 +273,8 @@ export const AccountView: React.FC<AccountViewProps> = ({
       transition={{ duration: 0.25 }}
       className="space-y-6 pb-8 max-w-4xl mx-auto"
     >
-      {/* Top Profile Glass Card */}
-      <section className="liquid-glass-strong liquid-specular-card rounded-3xl p-5 sm:p-7">
+      {/* Profile Clinical Card */}
+      <section className="liquid-glass-strong rounded-2xl p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div className="flex items-center gap-4">
             <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-full overflow-hidden border-2 border-white/80 dark:border-white/25 bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center text-white shrink-0 shadow-lg">
@@ -304,8 +296,8 @@ export const AccountView: React.FC<AccountViewProps> = ({
                   {profile.fullName}
                 </h1>
                 {membership.tier !== 'free' && membership.status === 'active' && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-xl bg-gradient-to-r from-indigo-600 to-sky-600 text-white text-[11px] font-bold">
-                    <Crown className="w-3 h-3" />
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-300">
+                    <Crown className="w-3.5 h-3.5" />
                     PLUS
                   </span>
                 )}
@@ -345,7 +337,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
         </div>
       </section>
 
-      {/* Dedicated Settings & Admin Quick Cards */}
+      {/* Quick Console Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <button
           type="button"
@@ -353,16 +345,16 @@ export const AccountView: React.FC<AccountViewProps> = ({
             playTap();
             onOpenSettings();
           }}
-          className="liquid-glass rounded-3xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 hover:bg-white/80 dark:hover:bg-white/10 transition-colors"
+          className="liquid-glass rounded-2xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 hover:bg-white/80 dark:hover:bg-white/10 transition-colors"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+            <div className="w-11 h-11 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center">
               <Settings className="w-5 h-5" />
             </div>
             <div>
               <p className="font-display font-semibold text-base">App Settings &amp; Themes</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Light Glass, Dark Glass, Aurora Glass · {profile.language}
+                Light Clinical, Dark Slate, Soft Blue · {profile.language}
               </p>
             </div>
           </div>
@@ -375,18 +367,18 @@ export const AccountView: React.FC<AccountViewProps> = ({
             playTap();
             onOpenAdmin();
           }}
-          className="liquid-glass rounded-3xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 hover:bg-white/80 dark:hover:bg-white/10 transition-colors"
+          className="liquid-glass rounded-2xl p-4 sm:p-5 text-left flex items-center justify-between gap-3 hover:bg-white/80 dark:hover:bg-white/10 transition-colors"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+            <div className="w-11 h-11 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <p className="font-display font-semibold text-base">Admin Dashboard</p>
+              <p className="font-display font-semibold text-base">Admin &amp; Pharmacist Console</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {isAdmin
-                  ? 'Manage prices, areas, PLUS plans & refunds'
-                  : 'Business owner console & pricing controls'}
+                  ? 'Rx verification, medicine MRPs, ambulances & refunds'
+                  : 'Authorized administrator & licensed pharmacist portal'}
               </p>
             </div>
           </div>
@@ -394,16 +386,15 @@ export const AccountView: React.FC<AccountViewProps> = ({
         </button>
       </div>
 
-      {/* Prominent SERVEON PLUS Membership & Healthcare Dashboard */}
+      {/* MEDICARE PLUS Healthcare Membership Dashboard */}
       <PremiumMembershipDashboard
         onNavigateToDoctors={onOpenDoctors}
-        onNavigateToServices={onOpenServices}
+        onNavigateToPharmacy={onOpenPharmacy}
       />
 
       {/* Categorized Sections */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {/* Personal Information */}
-        <section className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-2">
+        <section className="liquid-glass rounded-2xl p-4 sm:p-5 space-y-2">
           <h2 className="font-display font-bold text-base px-2 pt-1">
             Personal Information
           </h2>
@@ -428,65 +419,61 @@ export const AccountView: React.FC<AccountViewProps> = ({
             />
             <MenuRow
               icon={MapPin}
-              label="Saved addresses"
+              label="Saved delivery addresses"
               value={`${profile.savedAddresses.length} saved`}
               onClick={openAddAddressModal}
             />
           </div>
         </section>
 
-        {/* My Activity */}
-        <section className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-2">
-          <h2 className="font-display font-bold text-base px-2 pt-1">My Activity</h2>
+        <section className="liquid-glass rounded-2xl p-4 sm:p-5 space-y-2">
+          <h2 className="font-display font-bold text-base px-2 pt-1">Health &amp; Orders</h2>
           <div className="divide-y divide-black/5 dark:divide-white/10">
             <MenuRow
-              icon={CalendarCheck2}
-              label="My bookings & history"
-              value={`${bookings.length}`}
-              onClick={onOpenBookings}
+              icon={ClipboardList}
+              label="Medicine orders & tracking"
+              value={`${medicineOrders.length}`}
+              onClick={onOpenOrders}
             />
-            {onOpenHomeCare && (
-              <MenuRow
-                icon={Sparkles}
-                label="SERVEON Home Care appliances"
-                value={`${userAppliancesCount} registered`}
-                onClick={onOpenHomeCare}
-              />
-            )}
+            <MenuRow
+              icon={Stethoscope}
+              label="Verified Kerala doctors & hospitals"
+              value={`${doctorAppointments.length} visits`}
+              onClick={onOpenDoctors}
+            />
             <MenuRow
               icon={CheckCircle2}
-              label="Completed services"
-              value={`${completedBookings.length}`}
-              onClick={onOpenBookings}
+              label="Delivered medicine orders"
+              value={`${deliveredOrders.length}`}
+              onClick={onOpenOrders}
             />
             <MenuRow
               icon={XCircle}
-              label="Cancelled bookings"
-              value={`${cancelledBookings.length}`}
-              onClick={onOpenBookings}
+              label="Cancelled / rejected orders"
+              value={`${cancelledOrders.length}`}
+              onClick={onOpenOrders}
             />
             <MenuRow
               icon={Heart}
-              label="Favourite services"
-              value={`${favouriteServices.length}`}
+              label="Saved medicines"
+              value={`${favouriteMedicines.length}`}
               onClick={() => setModal('favourites')}
             />
             <MenuRow
               icon={CreditCard}
               label="Payment history & receipts"
-              value={`${paymentTransactions.length} verified`}
+              value={`${paymentTransactions.length} records`}
               onClick={() => setModal('payments')}
             />
           </div>
         </section>
 
-        {/* Support */}
-        <section className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-2">
+        <section className="liquid-glass rounded-2xl p-4 sm:p-5 space-y-2">
           <h2 className="font-display font-bold text-base px-2 pt-1">Support</h2>
           <div className="divide-y divide-black/5 dark:divide-white/10">
             <MenuRow
               icon={LifeBuoy}
-              label="Contact support"
+              label="Contact pharmacy & care support"
               value={supportTickets.length ? `${supportTickets.length} tickets` : undefined}
               onClick={() => {
                 setSupportMode('support');
@@ -505,7 +492,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
             />
             <MenuRow
               icon={MessageSquareWarning}
-              label="Report a problem"
+              label="Report an order or safety issue"
               onClick={() => {
                 setSupportMode('problem');
                 setModal('support');
@@ -514,8 +501,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
           </div>
         </section>
 
-        {/* Account */}
-        <section className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-2">
+        <section className="liquid-glass rounded-2xl p-4 sm:p-5 space-y-2">
           <h2 className="font-display font-bold text-base px-2 pt-1">Account</h2>
           <div className="divide-y divide-black/5 dark:divide-white/10">
             <MenuRow
@@ -525,7 +511,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
             />
             <MenuRow
               icon={FileText}
-              label="Terms and conditions"
+              label="Pharmacy & emergency terms"
               onClick={() => setModal('terms')}
             />
             {user ? (
@@ -547,16 +533,16 @@ export const AccountView: React.FC<AccountViewProps> = ({
         </section>
       </div>
 
-      {/* Dedicated My Addresses Liquid Glass Section */}
-      <section className="liquid-glass rounded-3xl p-5 sm:p-6 space-y-4">
+      {/* Saved Addresses */}
+      <section className="liquid-glass rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display font-bold text-lg sm:text-xl flex items-center gap-2">
               <MapPin className="w-5 h-5 text-sky-600 dark:text-sky-400" />
-              My Addresses
+              My Delivery Addresses
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              All 36 Indian States &amp; Union Territories supported with district-level precision
+              Saved PIN-verified addresses for medicine doorstep delivery
             </p>
           </div>
           <button
@@ -572,7 +558,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
         {profile.savedAddresses.length === 0 ? (
           <div className="rounded-2xl bg-white/45 dark:bg-white/5 border border-black/5 dark:border-white/10 p-6 text-center space-y-3">
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              No saved addresses yet. Add your Home, Work, or Other address for faster doorstep bookings.
+              No saved addresses yet. Add your Home or Work address for quick medicine checkout.
             </p>
             <button
               type="button"
@@ -590,8 +576,8 @@ export const AccountView: React.FC<AccountViewProps> = ({
                 addr.addressType === 'Work'
                   ? Briefcase
                   : addr.addressType === 'Other'
-                  ? MapPin
-                  : Home;
+                    ? MapPin
+                    : Home;
               return (
                 <div
                   key={addr.id}
@@ -686,7 +672,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
         )}
       </section>
 
-      {/* Account Modals */}
+      {/* Modals */}
       <AnimatePresence>
         {modal && (
           <motion.div
@@ -712,15 +698,15 @@ export const AccountView: React.FC<AccountViewProps> = ({
                 <h3 className="font-display font-bold text-lg">
                   {modal === 'editProfile' && 'Edit Profile'}
                   {modal === 'addresses' &&
-                    (editingAddress ? 'Edit Service Address' : 'Add New Service Address')}
-                  {modal === 'favourites' && 'Favourite Services'}
+                    (editingAddress ? 'Edit Delivery Address' : 'Add New Delivery Address')}
+                  {modal === 'favourites' && 'Saved Medicines'}
                   {modal === 'payments' && 'Payment History & Receipts'}
                   {modal === 'support' &&
-                    (supportMode === 'problem' ? 'Report a Problem' : 'Contact Support')}
+                    (supportMode === 'problem' ? 'Report an Issue' : 'Contact Support')}
                   {modal === 'faq' && 'Frequently Asked Questions'}
-                  {modal === 'help' && 'SERVEON Help Centre'}
+                  {modal === 'help' && 'MEDICARE PLUS Healthcare Help Centre'}
                   {modal === 'privacyPolicy' && 'Privacy Policy'}
-                  {modal === 'terms' && 'Terms and Conditions'}
+                  {modal === 'terms' && 'Pharmacy & Emergency Terms'}
                 </h3>
                 <button
                   type="button"
@@ -793,36 +779,43 @@ export const AccountView: React.FC<AccountViewProps> = ({
 
               {modal === 'favourites' && (
                 <div className="space-y-2.5">
-                  {favouriteServices.length > 0 ? (
-                    favouriteServices.map((srv) => (
+                  {favouriteMedicines.length > 0 ? (
+                    favouriteMedicines.map((med) => (
                       <div
-                        key={srv.id}
+                        key={med.id}
                         className="rounded-2xl p-3 bg-white/55 dark:bg-white/5 border border-black/5 dark:border-white/10 flex items-center justify-between gap-3"
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModal(null);
-                            onSelectService(srv);
-                          }}
-                          className="text-left min-w-0 flex-1"
-                        >
-                          <p className="text-sm font-semibold truncate">{srv.name}</p>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold truncate">{med.name}</p>
                           <p className="text-xs text-slate-500 font-mono-num">
-                            Starting from {formatINR(srv.startingPrice)}
+                            {formatINR(med.sellingPrice)} · {med.packSize} · {med.pharmacyName}
                           </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void toggleFavouriteService(srv.id)}
-                          className="min-h-[40px] px-3 rounded-xl text-xs font-medium text-rose-500 hover:bg-rose-500/10"
-                        >
-                          Remove
-                        </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              addToCart(med, 1);
+                              setModal(null);
+                              onOpenPharmacy();
+                            }}
+                            className="min-h-[38px] px-3 rounded-xl bg-sky-600 text-white text-xs font-semibold flex items-center gap-1"
+                          >
+                            <Pill className="w-3.5 h-3.5" />
+                            Add
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void toggleFavouriteMedicine(med.id)}
+                            className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-rose-500 hover:bg-rose-500/10"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       </div>
                     ))
                   ) : (
-                    <p className="text-sm text-slate-500">No favourite services saved yet.</p>
+                    <p className="text-sm text-slate-500">No saved medicines yet.</p>
                   )}
                 </div>
               )}
@@ -859,10 +852,9 @@ export const AccountView: React.FC<AccountViewProps> = ({
 
                   {filteredTransactions.length > 0 ? (
                     filteredTransactions.map((tx) => {
-                      const isDemoTx = tx.id.startsWith('TXN-DEMO-');
-                      const matchedBooking =
-                        tx.purpose === 'booking'
-                          ? bookings.find((b) => b.id === tx.bookingId)
+                      const matchedOrder =
+                        tx.purpose === 'medicine_order'
+                          ? medicineOrders.find((o) => o.id === tx.bookingId)
                           : undefined;
                       const matchedApt =
                         tx.purpose === 'doctor_appointment'
@@ -874,13 +866,13 @@ export const AccountView: React.FC<AccountViewProps> = ({
                           : undefined;
                       const canRetry =
                         tx.status === 'failed' &&
-                        Boolean(matchedBooking || matchedApt || matchedPlan);
+                        Boolean(matchedOrder || matchedApt || matchedPlan);
                       const purposeLabel =
                         tx.purpose === 'membership'
-                          ? `SERVEON PLUS (${tx.membershipPlanId || 'plan'})`
+                          ? `MEDICARE PLUS (${tx.membershipPlanId || 'plan'})`
                           : tx.purpose === 'doctor_appointment'
                             ? `Doctor Consultation (${tx.bookingId})`
-                            : `Home Service Booking (${tx.bookingId})`;
+                            : `Pharmacy Medicine Order (${tx.bookingId})`;
 
                       return (
                         <div
@@ -891,12 +883,6 @@ export const AccountView: React.FC<AccountViewProps> = ({
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <p className="text-sm font-semibold">{purposeLabel}</p>
-                                {isDemoTx && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
-                                    <FlaskConical className="w-3 h-3" />
-                                    Digi Fest Demo
-                                  </span>
-                                )}
                               </div>
                               <p className="text-xs text-slate-500 font-mono-num">
                                 {tx.receiptNumber} · {tx.method.replace(/_/g, ' ').toUpperCase()}
@@ -937,7 +923,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                                   onClick={() => {
                                     playTap();
                                     setRetryCheckoutTarget({
-                                      booking: matchedBooking,
+                                      medicineOrder: matchedOrder,
                                       doctorAppointment: matchedApt,
                                       membershipPlan: matchedPlan,
                                     });
@@ -961,28 +947,6 @@ export const AccountView: React.FC<AccountViewProps> = ({
                         </div>
                       );
                     })
-                  ) : paymentFilter === 'all' && bookings.length > 0 ? (
-                    bookings.map((b) => (
-                      <div
-                        key={b.id}
-                        className="rounded-2xl p-3.5 bg-white/55 dark:bg-white/5 border border-black/5 dark:border-white/10 flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold">{b.subServiceName}</p>
-                          <p className="text-xs text-slate-500 font-mono-num">
-                            {b.id} · {b.preferredDate}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="font-mono-num font-bold text-sm">
-                            {formatINR(b.estimatedTotal)}
-                          </p>
-                          <p className="text-[11px] capitalize text-slate-500">
-                            {b.paymentStatus}
-                          </p>
-                        </div>
-                      </div>
-                    ))
                   ) : (
                     <p className="text-sm text-slate-500">
                       No {paymentFilter === 'all' ? '' : `${paymentFilter} `}payment records found.
@@ -994,30 +958,30 @@ export const AccountView: React.FC<AccountViewProps> = ({
               {modal === 'support' && (
                 <form onSubmit={handleTicketSubmit} className="space-y-3.5">
                   <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Submit a direct request to SERVEON Care. Our team responds within 30 minutes.
+                    Submit a direct request to MEDICARE PLUS Licensed Pharmacy Support. For medical emergencies, call 112 immediately.
                   </p>
                   <input
                     type="text"
                     required
                     value={ticketSubject}
                     onChange={(e) => setTicketSubject(e.target.value)}
-                    placeholder="Subject (e.g., Reschedule booking or billing query)"
-                    className="w-full min-h-[44px] px-3.5 rounded-2xl text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
+                    placeholder="Subject (e.g., Prescription review query or delivery update)"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
                   />
                   <textarea
                     rows={4}
                     required
                     value={ticketBody}
                     onChange={(e) => setTicketBody(e.target.value)}
-                    placeholder="Describe your issue or booking ID..."
-                    className="w-full rounded-2xl p-3.5 text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
+                    placeholder="Describe your issue or order ID..."
+                    className="w-full rounded-xl p-3.5 text-sm bg-white/60 dark:bg-white/5 border border-black/10 dark:border-white/15 outline-none"
                   />
                   <button
                     type="submit"
                     disabled={sendingTicket}
-                    className="w-full min-h-[48px] rounded-2xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm"
+                    className="w-full min-h-[46px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm"
                   >
-                    {sendingTicket ? 'Sending...' : 'Send to SERVEON Support'}
+                    {sendingTicket ? 'Sending...' : 'Send to MEDICARE PLUS Support'}
                   </button>
                 </form>
               )}
@@ -1057,10 +1021,10 @@ export const AccountView: React.FC<AccountViewProps> = ({
               {modal === 'help' && (
                 <div className="space-y-3 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   <p>
-                    <strong>24/7 Emergency Home Support:</strong> Call our care desk or submit a ticket directly from Contact Support.
+                    <strong>Immediate Medical Emergency:</strong> Call <strong>112</strong> (National Emergency) or <strong>108</strong> (Ambulance) directly. Use the Emergency Help tab to locate nearby Kerala casualty hospitals.
                   </p>
                   <p>
-                    <strong>30-Day Workmanship Warranty:</strong> Every appliance repair and installation includes a 30-day service warranty on labor.
+                    <strong>Prescription Verification:</strong> Schedule H / H1 medicine orders require a clear doctor prescription photo and registered pharmacist sign-off before packing.
                   </p>
                   <button
                     type="button"
@@ -1070,7 +1034,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                     }}
                     className="w-full min-h-[44px] rounded-2xl bg-sky-600 text-white font-semibold text-sm"
                   >
-                    Message Support Team
+                    Message Pharmacy Support Desk
                   </button>
                 </div>
               )}
@@ -1078,10 +1042,10 @@ export const AccountView: React.FC<AccountViewProps> = ({
               {modal === 'privacyPolicy' && (
                 <div className="space-y-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   <p>
-                    SERVEON collects only the contact details, addresses, and service notes needed to dispatch certified technicians to your doorstep.
+                    Uploaded prescriptions and medical delivery details are strictly restricted to your account and dispensing licensed pharmacists for legal prescription verification.
                   </p>
                   <p>
-                    Live GPS tracking is strictly opt-in, active only during assigned live bookings, and stops automatically upon service completion. Interactive maps and routing are powered by Google Maps Platform and are subject to Google Maps End User Additional Terms of Service.
+                    Optional browser geolocation on Emergency Help is calculated locally in your browser to sort nearby casualty hospitals by distance and is never tracked in the background.
                   </p>
                 </div>
               )}
@@ -1089,10 +1053,10 @@ export const AccountView: React.FC<AccountViewProps> = ({
               {modal === 'terms' && (
                 <div className="space-y-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   <p>
-                    Displayed prices (&ldquo;Starting from ₹&rdquo;) cover baseline inspection or standard service labor. Any required spare parts or additional scope are quoted transparently and require your confirmation prior to execution.
+                    All medicines are fulfilled strictly by licensed partner pharmacies at or below printed legal MRP. Delivery charges are disclosed separately prior to order confirmation.
                   </p>
                   <p>
-                    Paid SERVEON PLUS plans activate only after confirmed gateway payment verification. Bookings may be cancelled free of charge before technician work begins.
+                    MEDICARE PLUS Emergency Help provides verified emergency contact numbers and hospital casualty directory listings and does not replace official 112 / 108 emergency dispatch services.
                   </p>
                 </div>
               )}
@@ -1101,10 +1065,22 @@ export const AccountView: React.FC<AccountViewProps> = ({
         )}
       </AnimatePresence>
 
+      {/* About MEDICARE PLUS Footer */}
+      <footer className="liquid-glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <BrandLogo
+          size="sm"
+          showText
+          subtitle="Verified Kerala Hospitals, Doctors & Pharmacy Care"
+        />
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          Emergency? Call 112 or 108 directly
+        </span>
+      </footer>
+
       <AnimatePresence>
         {retryCheckoutTarget && (
           <PaymentCheckoutModal
-            booking={retryCheckoutTarget.booking}
+            medicineOrder={retryCheckoutTarget.medicineOrder}
             doctorAppointment={retryCheckoutTarget.doctorAppointment}
             membershipPlan={retryCheckoutTarget.membershipPlan}
             onClose={() => setRetryCheckoutTarget(null)}

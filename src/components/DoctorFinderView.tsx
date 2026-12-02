@@ -1,13 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   BadgeCheck,
+  Bell,
+  Bookmark,
+  BookmarkCheck,
   Building2,
   CalendarCheck2,
+  CalendarClock,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   CreditCard,
   Crown,
@@ -17,6 +19,7 @@ import {
   Globe,
   ImageOff,
   Info,
+  LocateFixed,
   Lock,
   Mail,
   MapPin,
@@ -24,6 +27,7 @@ import {
   PlusCircle,
   Search,
   Send,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -36,10 +40,12 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  HOSPITAL_CATEGORIES,
   KERALA_DISTRICTS,
   SPECIALITY_QUICK_OPTIONS,
   VERIFIED_KERALA_DOCTORS,
   buildDoctorSlots,
+  deriveHospitalCategories,
 } from '../data/keralaDoctors';
 import { useServeon } from '../context/ServeonContext';
 import type {
@@ -48,16 +54,32 @@ import type {
   DoctorAppointmentSlot,
   DoctorFinderRecommendation,
   DoctorFinderResponse,
+  HospitalCategory,
   HospitalOwnershipType,
   KeralaHospital,
   MedicalSpeciality,
   PaymentTransaction,
 } from '../types';
-import { downloadPaymentReceipt, formatINR } from '../utils/feedback';
+import {
+  downloadPaymentReceipt,
+  formatINR,
+  formatStraightLineKm,
+  getHospitalOpenStatus,
+  haversineDistanceKm,
+  parseHospitalCoordinates,
+} from '../utils/feedback';
 import { PaymentCheckoutModal } from './PaymentCheckoutModal';
+import { BrandLogo } from './BrandLogo';
 
 interface DoctorFinderViewProps {
   onBack: () => void;
+  initialSubTab?: 'finder' | 'hospitals' | 'appointments';
+  initialOwnershipFilter?: HospitalOwnershipType | 'All';
+  initialSpecialityFilter?: MedicalSpeciality | 'All';
+  initialHospitalDistrict?: string;
+  initialHospitalSearch?: string;
+  initialDoctorSearch?: string;
+  initialHospitalId?: string;
 }
 
 interface ChatTurn {
@@ -78,7 +100,8 @@ const EXAMPLE_PROMPTS = [
   'എനിക്ക് ചെവി വേദനയുണ്ട് (Ear pain)',
 ];
 
-const HOSPITALS_PAGE_SIZE = 24;
+const INITIAL_HOSPITAL_BATCH = 40;
+const HOSPITAL_LOAD_STEP = 50;
 
 const HospitalMedia: React.FC<{
   imageUrl?: string;
@@ -143,7 +166,16 @@ const HospitalMedia: React.FC<{
   );
 };
 
-export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) => {
+export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({
+  onBack,
+  initialSubTab = 'finder',
+  initialOwnershipFilter = 'All',
+  initialSpecialityFilter = 'All',
+  initialHospitalDistrict = 'All Kerala',
+  initialHospitalSearch = '',
+  initialDoctorSearch = '',
+  initialHospitalId = '',
+}) => {
   const {
     user,
     isAdmin,
@@ -154,9 +186,20 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
     getDoctorDiscountPreview,
     doctorAppointments,
     createDoctorAppointment,
+    rescheduleDoctorAppointment,
     cancelDoctorAppointment,
+    appointmentRemindersEnabled,
+    sendAppointmentReminderPreview,
     allKeralaHospitals,
     firestoreHospitalsCount,
+    savedHospitalIds,
+    savedHospitalsOffline,
+    recentHospitals,
+    toggleSavedHospital,
+    recordViewedHospital,
+    userCoords,
+    locationStatus,
+    requestUserLocation,
     addKeralaHospital,
     adminVerifyKeralaHospital,
     deleteKeralaHospital,
@@ -172,30 +215,78 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
   );
 
   const [activeSubTab, setActiveSubTab] = useState<'finder' | 'hospitals' | 'appointments'>(
-    'finder'
+    initialSubTab
   );
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [queryInput, setQueryInput] = useState('');
   const [selectedDistrict, setSelectedDistrict] = useState<string>('All Kerala');
-  const [locationSearch, setLocationSearch] = useState('');
-  const [selectedSpeciality, setSelectedSpeciality] = useState<MedicalSpeciality | 'All'>('All');
+  const [locationSearch, setLocationSearch] = useState(initialDoctorSearch);
+  const [selectedSpeciality, setSelectedSpeciality] = useState<MedicalSpeciality | 'All'>(
+    initialSpecialityFilter
+  );
   const [consultationModeFilter, setConsultationModeFilter] = useState<ConsultationMode | 'all'>(
     'all'
   );
 
   // Hospital Directory dedicated filters & pagination
-  const [hospitalDistrict, setHospitalDistrict] = useState<string>('All Kerala');
-  const [hospitalSearch, setHospitalSearch] = useState('');
+  const [hospitalDistrict, setHospitalDistrict] = useState<string>(initialHospitalDistrict);
+  const [hospitalSearch, setHospitalSearch] = useState(initialHospitalSearch);
   const [hospitalSpecialityFilter, setHospitalSpecialityFilter] = useState<MedicalSpeciality | 'All'>(
+    'All'
+  );
+  const [hospitalCategoryFilter, setHospitalCategoryFilter] = useState<HospitalCategory | 'All'>(
     'All'
   );
   const [hospitalOwnershipFilter, setHospitalOwnershipFilter] = useState<
     HospitalOwnershipType | 'All'
-  >('All');
+  >(initialOwnershipFilter);
+  const [onlyOpenNowHospitals, setOnlyOpenNowHospitals] = useState(false);
+  const [sortNearestHospitals, setSortNearestHospitals] = useState(false);
+  const [onlySavedHospitals, setOnlySavedHospitals] = useState(false);
+  const [inspectedHospital, setInspectedHospital] = useState<KeralaHospital | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<DoctorAppointment | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState('');
+  const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleBusy, setRescheduleBusy] = useState(false);
+
+  useEffect(() => {
+    setActiveSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    setHospitalOwnershipFilter(initialOwnershipFilter);
+  }, [initialOwnershipFilter]);
+
+  useEffect(() => {
+    setSelectedSpeciality(initialSpecialityFilter);
+  }, [initialSpecialityFilter]);
+
+  useEffect(() => {
+    setHospitalDistrict(initialHospitalDistrict);
+  }, [initialHospitalDistrict]);
+
+  useEffect(() => {
+    setHospitalSearch(initialHospitalSearch);
+  }, [initialHospitalSearch]);
+
+  useEffect(() => {
+    setLocationSearch(initialDoctorSearch);
+  }, [initialDoctorSearch]);
+
+  useEffect(() => {
+    if (!initialHospitalId) return;
+    const match = allKeralaHospitals.find((h) => h.id === initialHospitalId);
+    if (match) {
+      setInspectedHospital(match);
+      recordViewedHospital(match);
+    }
+  }, [initialHospitalId, allKeralaHospitals, recordViewedHospital]);
+
   const [hospitalVerificationFilter, setHospitalVerificationFilter] = useState<
-    'all' | 'photo_verified' | 'details_verified' | 'unverified'
+    'all' | 'verified' | 'unverified' | 'photo_verified'
   >('all');
-  const [hospitalPage, setHospitalPage] = useState(1);
+  const [visibleHospitalCount, setVisibleHospitalCount] = useState(INITIAL_HOSPITAL_BATCH);
+  const hospitalLoadSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const [searching, setSearching] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -229,6 +320,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
   const [addWebsiteUrl, setAddWebsiteUrl] = useState('');
   const [addEmail, setAddEmail] = useState('');
   const [addOwnership, setAddOwnership] = useState<HospitalOwnershipType>('Private');
+  const [addPrimaryCategory, setAddPrimaryCategory] = useState<HospitalCategory>('Private Hospital');
   const [addDepartments, setAddDepartments] = useState<MedicalSpeciality[]>([
     'General Medicine',
   ]);
@@ -237,6 +329,10 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
   const [addImageUrl, setAddImageUrl] = useState('');
   const [addPhotoSource, setAddPhotoSource] = useState('');
   const [addDetailsVerified, setAddDetailsVerified] = useState(true);
+  const [addVerificationSource, setAddVerificationSource] = useState(
+    'Kerala Clinical Establishment Register'
+  );
+  const [addRegistrationNo, setAddRegistrationNo] = useState('');
   const [addHospitalBusy, setAddHospitalBusy] = useState(false);
 
   // Admin Verify / Attach Original Photo modal state
@@ -246,8 +342,13 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
   const [verifyImageUrl, setVerifyImageUrl] = useState('');
   const [verifyPhotoSource, setVerifyPhotoSource] = useState('');
   const [verifyOwnership, setVerifyOwnership] = useState<HospitalOwnershipType>('Private');
+  const [verifyPrimaryCategory, setVerifyPrimaryCategory] =
+    useState<HospitalCategory>('Private Hospital');
   const [verifyPhone, setVerifyPhone] = useState('');
   const [verifyWebsite, setVerifyWebsite] = useState('');
+  const [verifyVerificationSource, setVerifyVerificationSource] = useState('');
+  const [verifyVerificationDate, setVerifyVerificationDate] = useState('');
+  const [verifyRegistrationNo, setVerifyRegistrationNo] = useState('');
   const [verifyBusy, setVerifyBusy] = useState(false);
 
   useEffect(() => {
@@ -290,20 +391,33 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
 
   const hospitalDirectoryStats = useMemo(() => {
     const counts = new Map<string, number>();
+    const categoryCounts = new Map<HospitalCategory, number>();
     for (const dist of KERALA_DISTRICTS) counts.set(dist, 0);
+    for (const cat of HOSPITAL_CATEGORIES) categoryCounts.set(cat, 0);
+
     let verifiedPhotoCount = 0;
     let verifiedDetailsCount = 0;
+    let unverifiedDetailsCount = 0;
     let publicCount = 0;
+
     for (const h of allKeralaHospitals) {
       counts.set(h.district, (counts.get(h.district) || 0) + 1);
       if (h.photoVerified && h.imageUrl) verifiedPhotoCount++;
       if (h.detailsVerified !== false) verifiedDetailsCount++;
+      else unverifiedDetailsCount++;
       if (h.ownershipType === 'Public / Government') publicCount++;
+
+      const cats = h.categories?.length ? h.categories : deriveHospitalCategories(h).categories;
+      for (const c of cats) {
+        categoryCounts.set(c, (categoryCounts.get(c) || 0) + 1);
+      }
     }
     return {
       counts,
+      categoryCounts,
       verifiedPhotoCount,
       verifiedDetailsCount,
+      unverifiedDetailsCount,
       publicCount,
     };
   }, [allKeralaHospitals]);
@@ -437,14 +551,43 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
       });
   }, [aiResult, directoryRecommendations, selectedDistrict, locationSearch, consultationModeFilter]);
 
+  const savedIdSet = useMemo(() => new Set(savedHospitalIds), [savedHospitalIds]);
+
+  const hospitalDistanceMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!userCoords) return map;
+    for (const h of allKeralaHospitals) {
+      const parsed = parseHospitalCoordinates(h.coordinates);
+      if (parsed) {
+        map.set(
+          h.id,
+          haversineDistanceKm(userCoords.lat, userCoords.lng, parsed.lat, parsed.lng)
+        );
+      }
+    }
+    return map;
+  }, [allKeralaHospitals, userCoords]);
+
   const filteredHospitals = useMemo(() => {
     const needle = hospitalSearch.trim().toLowerCase();
     const list = allKeralaHospitals.filter((h) => {
+      if (onlySavedHospitals && !savedIdSet.has(h.id)) {
+        return false;
+      }
+      if (onlyOpenNowHospitals) {
+        if (getHospitalOpenStatus(h.visitingHours).isOpenNow !== true) {
+          return false;
+        }
+      }
       if (
         hospitalDistrict !== 'All Kerala' &&
         h.district.toLowerCase() !== hospitalDistrict.toLowerCase()
       ) {
         return false;
+      }
+      if (hospitalCategoryFilter !== 'All') {
+        const cats = h.categories?.length ? h.categories : deriveHospitalCategories(h).categories;
+        if (!cats.includes(hospitalCategoryFilter)) return false;
       }
       if (
         hospitalSpecialityFilter !== 'All' &&
@@ -460,32 +603,41 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
       }
       if (hospitalVerificationFilter === 'photo_verified') {
         if (!(h.photoVerified && h.imageUrl)) return false;
-      } else if (hospitalVerificationFilter === 'details_verified') {
+      } else if (hospitalVerificationFilter === 'verified') {
         if (h.detailsVerified === false) return false;
       } else if (hospitalVerificationFilter === 'unverified') {
-        if (h.photoVerified && h.detailsVerified !== false) return false;
+        if (h.detailsVerified !== false) return false;
       }
       if (needle) {
-        const hay = `${h.name} ${h.city} ${h.district} ${h.address} ${h.pincode} ${
-          h.rawSpecialties || ''
-        }`.toLowerCase();
+        const cats = h.categories?.length ? h.categories : deriveHospitalCategories(h).categories;
+        const hay = `${h.name} ${h.city} ${h.district} ${h.address} ${h.pincode} ${cats.join(' ')} ${
+          h.departments.join(' ')
+        } ${h.rawSpecialties || ''} ${h.accreditation || ''}`.toLowerCase();
         if (!hay.includes(needle)) return false;
       }
       return true;
     });
 
     list.sort((a, b) => {
+      if (sortNearestHospitals && userCoords) {
+        const da = hospitalDistanceMap.get(a.id);
+        const db = hospitalDistanceMap.get(b.id);
+        if (da !== undefined && db !== undefined) return da - db;
+        if (da !== undefined) return -1;
+        if (db !== undefined) return 1;
+      }
+
       const aCustom = a.addedByUid && !a.isDatasetRecord ? 1 : 0;
       const bCustom = b.addedByUid && !b.isDatasetRecord ? 1 : 0;
       if (aCustom !== bCustom) return bCustom - aCustom;
 
-      const aPhoto = a.photoVerified && a.imageUrl ? 1 : 0;
-      const bPhoto = b.photoVerified && b.imageUrl ? 1 : 0;
-      if (aPhoto !== bPhoto) return bPhoto - aPhoto;
-
       const aDet = a.detailsVerified !== false ? 1 : 0;
       const bDet = b.detailsVerified !== false ? 1 : 0;
       if (aDet !== bDet) return bDet - aDet;
+
+      const aPhoto = a.photoVerified && a.imageUrl ? 1 : 0;
+      const bPhoto = b.photoVerified && b.imageUrl ? 1 : 0;
+      if (aPhoto !== bPhoto) return bPhoto - aPhoto;
 
       return a.name.localeCompare(b.name);
     });
@@ -493,7 +645,14 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
     return list;
   }, [
     allKeralaHospitals,
+    onlySavedHospitals,
+    savedIdSet,
+    onlyOpenNowHospitals,
+    sortNearestHospitals,
+    userCoords,
+    hospitalDistanceMap,
     hospitalDistrict,
+    hospitalCategoryFilter,
     hospitalSearch,
     hospitalSpecialityFilter,
     hospitalOwnershipFilter,
@@ -501,21 +660,47 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
   ]);
 
   useEffect(() => {
-    setHospitalPage(1);
+    setVisibleHospitalCount(INITIAL_HOSPITAL_BATCH);
   }, [
+    onlySavedHospitals,
+    onlyOpenNowHospitals,
+    sortNearestHospitals,
     hospitalDistrict,
+    hospitalCategoryFilter,
     hospitalSearch,
     hospitalSpecialityFilter,
     hospitalOwnershipFilter,
     hospitalVerificationFilter,
   ]);
 
-  const totalHospitalPages = Math.max(1, Math.ceil(filteredHospitals.length / HOSPITALS_PAGE_SIZE));
-  const safeHospitalPage = Math.min(hospitalPage, totalHospitalPages);
-  const pagedHospitals = useMemo(() => {
-    const start = (safeHospitalPage - 1) * HOSPITALS_PAGE_SIZE;
-    return filteredHospitals.slice(start, start + HOSPITALS_PAGE_SIZE);
-  }, [filteredHospitals, safeHospitalPage]);
+  const visibleHospitals = useMemo(
+    () => filteredHospitals.slice(0, visibleHospitalCount),
+    [filteredHospitals, visibleHospitalCount]
+  );
+
+  useEffect(() => {
+    if (activeSubTab !== 'hospitals') return;
+    if (visibleHospitalCount >= filteredHospitals.length) return;
+    const target = hospitalLoadSentinelRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') {
+      setVisibleHospitalCount(filteredHospitals.length);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleHospitalCount((prev) =>
+            Math.min(filteredHospitals.length, prev + HOSPITAL_LOAD_STEP)
+          );
+        }
+      },
+      { rootMargin: '1000px 0px' }
+    );
+
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [activeSubTab, visibleHospitalCount, filteredHospitals.length]);
 
   const runAiDoctorSearch = async (
     textToSearch: string,
@@ -712,12 +897,16 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
         email: addEmail,
         departments: addDepartments,
         ownershipType: addOwnership,
+        primaryCategory: addPrimaryCategory,
         accreditation: addAccreditation,
         visitingHours: addVisitingHours,
         imageUrl: isAdmin ? addImageUrl : '',
         photoSource: isAdmin ? addPhotoSource : '',
         photoVerified: isAdmin && Boolean(addImageUrl.trim()),
         detailsVerified: isAdmin ? addDetailsVerified : false,
+        verificationSource: isAdmin ? addVerificationSource : '',
+        verificationDate: isAdmin && addDetailsVerified ? new Date().toISOString().slice(0, 10) : '',
+        registrationNumber: isAdmin ? addRegistrationNo : '',
       });
       setAddHospitalOpen(false);
       setAddName('');
@@ -731,8 +920,9 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
       setAddAccreditation('');
       setAddImageUrl('');
       setAddPhotoSource('');
+      setAddRegistrationNo('');
       setHospitalDistrict(addDistrict);
-      setHospitalPage(1);
+      setVisibleHospitalCount(INITIAL_HOSPITAL_BATCH);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to save hospital entry.');
     } finally {
@@ -748,8 +938,20 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
     setVerifyImageUrl(hospital.imageUrl || '');
     setVerifyPhotoSource(hospital.photoSource || '');
     setVerifyOwnership(hospital.ownershipType || 'Not Verified');
+    setVerifyPrimaryCategory(
+      hospital.primaryCategory || deriveHospitalCategories(hospital).primaryCategory
+    );
     setVerifyPhone(hospital.phone || '');
     setVerifyWebsite(hospital.websiteUrl || '');
+    setVerifyVerificationSource(
+      hospital.verificationSource ||
+        hospital.sourceDataset ||
+        'Kerala Clinical Establishment / DHS Register'
+    );
+    setVerifyVerificationDate(
+      hospital.verificationDate || new Date().toISOString().slice(0, 10)
+    );
+    setVerifyRegistrationNo(hospital.registrationNumber || '');
   };
 
   const handleSaveVerifyModal = async (e: React.FormEvent) => {
@@ -764,8 +966,12 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
         imageUrl: verifyImageUrl,
         photoSource: verifyPhotoSource,
         ownershipType: verifyOwnership,
+        primaryCategory: verifyPrimaryCategory,
         phone: verifyPhone,
         websiteUrl: verifyWebsite,
+        verificationSource: verifyDetailsFlag ? verifyVerificationSource : '',
+        verificationDate: verifyDetailsFlag ? verifyVerificationDate : '',
+        registrationNumber: verifyRegistrationNo,
       });
       setVerifyTarget(null);
     } catch (err) {
@@ -801,10 +1007,11 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
             Home
           </button>
           <div>
-            <p className="text-xs font-semibold text-sky-600 dark:text-sky-400">
-              All 14 Districts of Kerala · Real Hospital Directory
+            <p className="text-xs font-semibold text-sky-600 dark:text-sky-400 flex items-center gap-1.5">
+              <BrandLogo size="xs" />
+              <span>MEDICARE PLUS · All 14 Districts of Kerala · Real Hospital Directory</span>
             </p>
-            <h1 className="font-display font-bold text-xl sm:text-2xl tracking-tight">
+            <h1 className="font-display font-bold text-xl sm:text-2xl tracking-tight mt-0.5">
               Kerala Doctor Consultation &amp; AI Finder
             </h1>
           </div>
@@ -906,25 +1113,44 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                 Search for a specialist using the AI Doctor Finder or browse hospitals across all 14 districts of Kerala.
               </p>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {doctorAppointments.map((apt) => {
-                const hospital = hospitalByIdMap.get(apt.hospitalId);
-                const aptPaid =
-                  apt.paymentStatus === 'paid' || apt.paymentStatus === 'successful';
-                const aptFailed = apt.paymentStatus === 'failed';
-                const aptRefunded =
-                  apt.refundStatus === 'refunded' || apt.paymentStatus === 'refunded';
-                const aptPayAtHospital = apt.paymentMethod === 'pay_at_hospital';
-                const linkedTx = apt.transactionId
-                  ? paymentTransactions.find((t) => t.id === apt.transactionId)
-                  : undefined;
+          ) : (() => {
+            const todayIso = new Date().toISOString().slice(0, 10);
+            const upcomingApts = doctorAppointments
+              .filter((a) => a.status === 'confirmed' && a.appointmentDate >= todayIso)
+              .sort((a, b) => a.appointmentDate.localeCompare(b.appointmentDate));
+            const pastOrCancelledApts = doctorAppointments.filter(
+              (a) => !(a.status === 'confirmed' && a.appointmentDate >= todayIso)
+            );
+            const appointmentGroups = [
+              { title: `Upcoming Visits (${upcomingApts.length})`, items: upcomingApts },
+              { title: `Past & Cancelled (${pastOrCancelledApts.length})`, items: pastOrCancelledApts },
+            ].filter((g) => g.items.length > 0);
 
-                return (
-                  <div
-                    key={apt.id}
-                    className="liquid-glass-strong liquid-specular-card rounded-3xl p-5 space-y-3"
-                  >
+            return (
+              <div className="space-y-6">
+                {appointmentGroups.map((group) => (
+                  <div key={group.title} className="space-y-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 px-1">
+                      {group.title}
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {group.items.map((apt) => {
+                        const hospital = hospitalByIdMap.get(apt.hospitalId);
+                        const aptPaid =
+                          apt.paymentStatus === 'paid' || apt.paymentStatus === 'successful';
+                        const aptFailed = apt.paymentStatus === 'failed';
+                        const aptRefunded =
+                          apt.refundStatus === 'refunded' || apt.paymentStatus === 'refunded';
+                        const aptPayAtHospital = apt.paymentMethod === 'pay_at_hospital';
+                        const linkedTx = apt.transactionId
+                          ? paymentTransactions.find((t) => t.id === apt.transactionId)
+                          : undefined;
+
+                        return (
+                          <div
+                            key={apt.id}
+                            className="liquid-glass-strong liquid-specular-card rounded-3xl p-5 space-y-3"
+                          >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="font-mono-num text-xs font-semibold text-sky-600 dark:text-sky-400">
@@ -1102,20 +1328,50 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                         </a>
                       )}
                       {apt.status === 'confirmed' && (
-                        <button
-                          type="button"
-                          onClick={() => void cancelDoctorAppointment(apt.id)}
-                          className="min-h-[42px] px-4 rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/20 text-xs font-semibold"
-                        >
-                          Cancel Appointment
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playTap();
+                              setRescheduleTarget(apt);
+                              setRescheduleDate(apt.appointmentDate);
+                              setRescheduleTime(apt.appointmentTime);
+                            }}
+                            className="min-h-[42px] px-4 rounded-2xl bg-white/75 dark:bg-white/10 border border-black/5 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <CalendarClock className="w-3.5 h-3.5 text-sky-600" />
+                            Reschedule
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playTap();
+                              sendAppointmentReminderPreview(apt);
+                            }}
+                            className="min-h-[42px] px-3.5 rounded-2xl bg-white/75 dark:bg-white/10 border border-black/5 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <Bell className="w-3.5 h-3.5 text-emerald-600" />
+                            {appointmentRemindersEnabled ? 'Reminder On' : 'Send Reminder'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void cancelDoctorAppointment(apt.id)}
+                            className="min-h-[42px] px-4 rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/20 text-xs font-semibold"
+                          >
+                            Cancel Appointment
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
                 );
               })}
-            </div>
-          )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </section>
       ) : activeSubTab === 'hospitals' ? (
         <section className="space-y-5">
@@ -1124,17 +1380,25 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
               <div className="space-y-1.5">
                 <h2 className="font-display font-bold text-lg sm:text-2xl tracking-tight">
-                  Kerala 14-District Hospital Directory ({allKeralaHospitals.length} Hospitals)
+                  Complete Kerala Hospital Directory ({allKeralaHospitals.length} Hospitals · All 14 Districts)
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
-                  Integrated from the Open Government Data (OGD India) National Hospital Directory and cross-checked with the Official Kerala Directorate of Health Services (DHS) register across all 14 districts. Authentic exterior photographs are matched strictly 1-to-1; unverified sites explicitly display &ldquo;Photo Not Available&rdquo;.
+                  Expanded from the Open Government Data (OGD India) Kerala Hospital Directory and cross-checked with official Kerala Directorate of Health Services (DHS), Directorate of Medical Education (DME), and Clinical Establishment registers across all 14 districts and 17 hospital categories. Unconfirmed listings are explicitly labeled <strong>Not Yet Verified</strong>, and sites without a confirmed 1-to-1 exterior image clearly display &ldquo;Photo Not Available&rdquo;.
                 </p>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-slate-600 dark:text-slate-300">
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 pt-1 text-xs text-slate-600 dark:text-slate-300">
                   <span className="font-mono-num font-semibold text-sky-700 dark:text-sky-300">
                     {allKeralaHospitals.length} Listed Hospitals
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-num font-semibold text-emerald-700 dark:text-emerald-300">
+                    {hospitalDirectoryStats.verifiedDetailsCount} Verified
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono-num font-semibold text-amber-700 dark:text-amber-300">
+                    {hospitalDirectoryStats.unverifiedDetailsCount} Not Yet Verified
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono-num font-semibold text-teal-700 dark:text-teal-300">
                     {hospitalDirectoryStats.verifiedPhotoCount} Original Verified Photos
                   </span>
                   <span aria-hidden="true">·</span>
@@ -1145,7 +1409,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-num text-indigo-600 dark:text-indigo-300">
-                        {firestoreHospitalsCount} Directory Expansion Updates
+                        {firestoreHospitalsCount} Admin / Directory Updates
                       </span>
                     </>
                   )}
@@ -1240,14 +1504,79 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
               </div>
             </div>
 
-            {/* Hospital Search, Department, Ownership & Verification Filters */}
+            {/* 17 Hospital Categories Quick Filter Strip */}
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Filter by Hospital Category ({HOSPITAL_CATEGORIES.length} Categories):
+                </p>
+                {hospitalCategoryFilter !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap();
+                      setHospitalCategoryFilter('All');
+                    }}
+                    className="text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline"
+                  >
+                    Show All Categories
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap();
+                    setHospitalCategoryFilter('All');
+                  }}
+                  className={`min-h-[34px] px-3 rounded-xl text-[11px] font-semibold border transition-all ${
+                    hospitalCategoryFilter === 'All'
+                      ? 'bg-sky-600 text-white border-sky-500 shadow-sm'
+                      : 'bg-white/65 dark:bg-white/5 border-black/5 dark:border-white/10 hover:bg-white dark:hover:bg-white/15'
+                  }`}
+                >
+                  All Categories ({allKeralaHospitals.length})
+                </button>
+                {HOSPITAL_CATEGORIES.map((cat) => {
+                  const active = hospitalCategoryFilter === cat;
+                  const count = hospitalDirectoryStats.categoryCounts.get(cat) || 0;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => {
+                        playTap();
+                        setHospitalCategoryFilter(cat);
+                      }}
+                      className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-medium border transition-all ${
+                        active
+                          ? 'bg-sky-600 text-white border-sky-500 shadow-sm'
+                          : 'bg-white/65 dark:bg-white/5 border-black/5 dark:border-white/10 hover:bg-white dark:hover:bg-white/15'
+                      }`}
+                    >
+                      {cat}{' '}
+                      <span
+                        className={`font-mono-num ${
+                          active ? 'text-sky-100' : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        ({count})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Hospital Search, Category, Department, Ownership & Verification Filters */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end pt-1">
               <div className="sm:col-span-4 space-y-1">
                 <label
                   htmlFor="kerala-hospital-search"
                   className="text-xs font-medium text-slate-600 dark:text-slate-300"
                 >
-                  Search Hospital Name, City or PIN
+                  Search Name, Town, District, or PIN Code
                 </label>
                 <div className="liquid-glass-input rounded-xl flex items-center px-3.5 min-h-[44px] gap-2">
                   <Search className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
@@ -1256,7 +1585,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                     type="text"
                     value={hospitalSearch}
                     onChange={(e) => setHospitalSearch(e.target.value)}
-                    placeholder="e.g., Medical College, General Hospital, Aster, 682027..."
+                    placeholder="e.g., Medical College, Thalassery, Dental, 682027..."
                     className="w-full bg-transparent text-sm outline-none placeholder:text-slate-500 dark:placeholder:text-slate-400"
                   />
                   {hospitalSearch && (
@@ -1272,12 +1601,37 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                 </div>
               </div>
 
-              <div className="sm:col-span-3 space-y-1">
+              <div className="sm:col-span-2 space-y-1">
+                <label
+                  htmlFor="hospital-category-filter"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-300"
+                >
+                  Hospital Category
+                </label>
+                <select
+                  id="hospital-category-filter"
+                  value={hospitalCategoryFilter}
+                  onChange={(e) => {
+                    playTap();
+                    setHospitalCategoryFilter(e.target.value as HospitalCategory | 'All');
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl text-sm liquid-glass-input outline-none"
+                >
+                  <option value="All">All 17 Categories</option>
+                  {HOSPITAL_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 space-y-1">
                 <label
                   htmlFor="hospital-dept-filter"
                   className="text-xs font-medium text-slate-600 dark:text-slate-300"
                 >
-                  Department / Speciality
+                  Medical Speciality
                 </label>
                 <select
                   id="hospital-dept-filter"
@@ -1288,16 +1642,16 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   }}
                   className="w-full min-h-[44px] px-3 rounded-xl text-sm liquid-glass-input outline-none"
                 >
-                  <option value="All">All Medical Departments</option>
+                  <option value="All">All Specialities</option>
                   {SPECIALITY_QUICK_OPTIONS.map((opt) => (
                     <option key={opt.speciality} value={opt.speciality}>
-                      {opt.speciality} ({opt.label})
+                      {opt.speciality}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="sm:col-span-2 space-y-1">
+              <div className="sm:col-span-1 space-y-1">
                 <label
                   htmlFor="hospital-ownership-filter"
                   className="text-xs font-medium text-slate-600 dark:text-slate-300"
@@ -1311,12 +1665,12 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                     playTap();
                     setHospitalOwnershipFilter(e.target.value as HospitalOwnershipType | 'All');
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-xl text-sm liquid-glass-input outline-none"
+                  className="w-full min-h-[44px] px-2.5 rounded-xl text-sm liquid-glass-input outline-none"
                 >
-                  <option value="All">All Ownership</option>
-                  <option value="Public / Government">Public / Government</option>
+                  <option value="All">All</option>
+                  <option value="Public / Government">Govt</option>
                   <option value="Private">Private</option>
-                  <option value="Not Verified">Not Verified</option>
+                  <option value="Not Verified">Unconfirmed</option>
                 </select>
               </div>
 
@@ -1325,7 +1679,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   htmlFor="hospital-verification-filter"
                   className="text-xs font-medium text-slate-600 dark:text-slate-300"
                 >
-                  Photo / Verification
+                  Verification Status
                 </label>
                 <select
                   id="hospital-verification-filter"
@@ -1333,15 +1687,15 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   onChange={(e) => {
                     playTap();
                     setHospitalVerificationFilter(
-                      e.target.value as 'all' | 'photo_verified' | 'details_verified' | 'unverified'
+                      e.target.value as 'all' | 'verified' | 'unverified' | 'photo_verified'
                     );
                   }}
                   className="w-full min-h-[44px] px-3 rounded-xl text-sm liquid-glass-input outline-none"
                 >
-                  <option value="all">All Records</option>
-                  <option value="photo_verified">Verified Original Photo</option>
-                  <option value="details_verified">Verified Details</option>
-                  <option value="unverified">Pending Photo / Details</option>
+                  <option value="all">All (Verified + Unverified)</option>
+                  <option value="verified">VERIFIED Only</option>
+                  <option value="unverified">Not Yet Verified Only</option>
+                  <option value="photo_verified">Verified Original Photos</option>
                 </select>
               </div>
 
@@ -1351,6 +1705,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   onClick={() => {
                     playTap();
                     setHospitalDistrict('All Kerala');
+                    setHospitalCategoryFilter('All');
                     setHospitalSearch('');
                     setHospitalSpecialityFilter('All');
                     setHospitalOwnershipFilter('All');
@@ -1362,57 +1717,115 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                 </button>
               </div>
             </div>
+            {/* GPS Distance, Open Now & Saved Offline Controls */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={locationStatus === 'requesting'}
+                onClick={async () => {
+                  playTap();
+                  if (!userCoords) {
+                    const coords = await requestUserLocation(false);
+                    if (coords) setSortNearestHospitals(true);
+                  } else {
+                    setSortNearestHospitals((v) => !v);
+                  }
+                }}
+                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${
+                  sortNearestHospitals && userCoords
+                    ? 'bg-sky-600 text-white border-sky-500'
+                    : 'bg-white/75 dark:bg-white/10 border-black/8 dark:border-white/15'
+                }`}
+              >
+                <LocateFixed className="w-3.5 h-3.5" />
+                <span>
+                  {locationStatus === 'requesting'
+                    ? 'Locating...'
+                    : sortNearestHospitals && userCoords
+                      ? 'Nearest First (GPS)'
+                      : 'Sort Nearest'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap();
+                  setOnlyOpenNowHospitals((v) => !v);
+                }}
+                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${
+                  onlyOpenNowHospitals
+                    ? 'bg-emerald-600 text-white border-emerald-500'
+                    : 'bg-white/75 dark:bg-white/10 border-black/8 dark:border-white/15'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Open Now</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap();
+                  setOnlySavedHospitals((v) => !v);
+                }}
+                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${
+                  onlySavedHospitals
+                    ? 'bg-indigo-600 text-white border-indigo-500'
+                    : 'bg-white/75 dark:bg-white/10 border-black/8 dark:border-white/15'
+                }`}
+              >
+                <BookmarkCheck className="w-3.5 h-3.5" />
+                <span>Saved Offline ({savedHospitalsOffline.length})</span>
+              </button>
+
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Distances are straight-line estimates; external Google ratings &amp; road ETAs unavailable.
+              </span>
+            </div>
+
+            {recentHospitals.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
+                <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                  Recently Viewed:
+                </span>
+                {recentHospitals.slice(0, 5).map((rh) => (
+                  <button
+                    key={rh.id}
+                    type="button"
+                    onClick={() => {
+                      playTap();
+                      recordViewedHospital(rh);
+                      setInspectedHospital(rh);
+                    }}
+                    className="shrink-0 px-2.5 py-1 rounded-lg bg-white/70 dark:bg-white/10 border border-black/8 text-[11px] font-medium truncate max-w-[200px] hover:border-sky-500/40"
+                  >
+                    {rh.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Hospital Directory Results Count & Pagination Top Bar */}
+          {/* Hospital Directory Results Count */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-1">
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
               Showing{' '}
               <span className="font-mono-num font-bold">
-                {filteredHospitals.length === 0
-                  ? 0
-                  : (safeHospitalPage - 1) * HOSPITALS_PAGE_SIZE + 1}
-                –
-                {Math.min(safeHospitalPage * HOSPITALS_PAGE_SIZE, filteredHospitals.length)}
+                {filteredHospitals.length}
               </span>{' '}
-              of <span className="font-mono-num font-bold">{filteredHospitals.length}</span>{' '}
               hospital{filteredHospitals.length === 1 ? '' : 's'}
               {hospitalDistrict !== 'All Kerala'
                 ? ` in ${hospitalDistrict} District`
                 : ' across all 14 districts of Kerala'}
-            </p>
-
-            {totalHospitalPages > 1 && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={safeHospitalPage <= 1}
-                  onClick={() => {
-                    playTap();
-                    setHospitalPage((p) => Math.max(1, p - 1));
-                  }}
-                  className="min-h-[38px] px-3 rounded-xl liquid-glass disabled:opacity-40 text-xs font-semibold inline-flex items-center gap-1"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  Prev
-                </button>
-                <span className="text-xs font-mono-num text-slate-600 dark:text-slate-300 px-1">
-                  Page {safeHospitalPage} / {totalHospitalPages}
+              {hospitalCategoryFilter !== 'All' ? ` · ${hospitalCategoryFilter}` : ''}
+              {visibleHospitals.length < filteredHospitals.length && (
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {' '}
+                  (scroll down to continue loading automatically)
                 </span>
-                <button
-                  type="button"
-                  disabled={safeHospitalPage >= totalHospitalPages}
-                  onClick={() => {
-                    playTap();
-                    setHospitalPage((p) => Math.min(totalHospitalPages, p + 1));
-                  }}
-                  className="min-h-[38px] px-3 rounded-xl liquid-glass disabled:opacity-40 text-xs font-semibold inline-flex items-center gap-1"
-                >
-                  Next
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+              )}
+            </p>
           </div>
 
           {filteredHospitals.length === 0 ? (
@@ -1426,6 +1839,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                 onClick={() => {
                   playTap();
                   setHospitalDistrict('All Kerala');
+                  setHospitalCategoryFilter('All');
                   setHospitalSearch('');
                   setHospitalSpecialityFilter('All');
                   setHospitalOwnershipFilter('All');
@@ -1438,10 +1852,20 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {pagedHospitals.map((hospital) => {
+              <div className="flex flex-col space-y-4">
+                {visibleHospitals.map((hospital) => {
                   const docCount = doctorCountByHospital.get(hospital.id) || 0;
                   const isVerifiedDetails = hospital.detailsVerified !== false;
+                  const derived = deriveHospitalCategories(hospital);
+                  const primaryCategory = hospital.primaryCategory || derived.primaryCategory;
+                  const allCategories = hospital.categories?.length
+                    ? hospital.categories
+                    : derived.categories;
+                  const secondaryCategories = allCategories.filter((c) => c !== primaryCategory).slice(0, 3);
+                  const isSaved = savedIdSet.has(hospital.id);
+                  const distKm = hospitalDistanceMap.get(hospital.id);
+                  const distLabel = formatStraightLineKm(distKm);
+                  const openStatus = getHospitalOpenStatus(hospital.visitingHours);
                   const canRemoveCustom =
                     Boolean(user) &&
                     !hospital.isDatasetRecord &&
@@ -1450,9 +1874,9 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   return (
                     <article
                       key={hospital.id}
-                      className="liquid-glass-strong liquid-specular-card rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4"
+                      className="liquid-glass-strong liquid-specular-card rounded-3xl p-4 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-start"
                     >
-                      <div className="space-y-3.5">
+                      <div className="md:col-span-4 space-y-2">
                         {/* 1. Original Hospital Photograph or explicit "Photo Not Available" */}
                         <HospitalMedia
                           imageUrl={hospital.imageUrl}
@@ -1462,109 +1886,152 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                           district={hospital.district}
                           city={hospital.city}
                         />
+                      </div>
 
-                        {/* 2. Hospital Name Directly Below Photograph */}
-                        <div className="space-y-1.5">
-                          <h3 className="font-display font-bold text-lg leading-snug text-slate-900 dark:text-white">
-                            {hospital.name}
-                          </h3>
+                      <div className="md:col-span-8 flex flex-col justify-between gap-3.5 min-w-0">
 
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-                            <span className="font-semibold text-sky-600 dark:text-sky-400">
-                              {hospital.city && hospital.city !== hospital.district
-                                ? `${hospital.city}, ${hospital.district} District`
-                                : `${hospital.district} District`}
+                        {/* 2. Hospital Name Directly Below Photograph + Verification Label */}
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <h3 className="font-display font-bold text-lg leading-snug text-slate-900 dark:text-white">
+                              {hospital.name}
+                            </h3>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-semibold ${
+                                  openStatus.isOpenNow === true
+                                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                    : openStatus.isOpenNow === false
+                                      ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                                      : 'bg-slate-500/10 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                <Clock className="w-3 h-3" />
+                                {openStatus.label}
+                              </span>
+                              {distLabel && (
+                                <span className="px-2 py-1 rounded-xl bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[11px] font-mono-num font-semibold">
+                                  {distLabel}
+                                </span>
+                              )}
+                              {isVerifiedDetails ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                  VERIFIED
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-500/35 text-[11px] font-bold text-amber-800 dark:text-amber-200">
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  Not Yet Verified
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Category & Ownership Strip */}
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="px-2 py-0.5 rounded-lg bg-sky-500/12 border border-sky-500/25 font-semibold text-sky-700 dark:text-sky-300">
+                              {primaryCategory}
                             </span>
-                            <span aria-hidden="true" className="text-slate-400">
-                              ·
-                            </span>
+                            {secondaryCategories.map((cat) => (
+                              <span
+                                key={cat}
+                                className="px-2 py-0.5 rounded-lg bg-white/60 dark:bg-white/10 border border-black/5 dark:border-white/10 text-slate-700 dark:text-slate-200 font-medium"
+                              >
+                                {cat}
+                              </span>
+                            ))}
                             <span
-                              className={`font-semibold ${
+                              className={`px-2 py-0.5 rounded-lg font-semibold ${
                                 hospital.ownershipType === 'Public / Government'
-                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                   : hospital.ownershipType === 'Private'
-                                  ? 'text-indigo-700 dark:text-indigo-300'
-                                  : 'text-amber-700 dark:text-amber-300'
+                                  ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
                               }`}
                             >
                               {hospital.ownershipType === 'Not Verified'
                                 ? 'Ownership Not Verified'
                                 : hospital.ownershipType}
                             </span>
-                            <span aria-hidden="true" className="text-slate-400">
-                              ·
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1 font-medium ${
-                                isVerifiedDetails
-                                  ? 'text-emerald-700 dark:text-emerald-300'
-                                  : 'text-amber-700 dark:text-amber-300'
-                              }`}
-                            >
-                              {isVerifiedDetails ? (
-                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                              ) : (
-                                <Info className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              {isVerifiedDetails ? 'Details Verified' : 'Pending Verification'}
-                            </span>
                           </div>
 
-                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                            {hospital.address}
-                            {hospital.pincode ? ` · PIN ${hospital.pincode}` : ''}
-                          </p>
+                          {/* District, Town & Address */}
+                          <div className="space-y-1 text-xs">
+                            <p className="font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              {hospital.city && hospital.city !== hospital.district
+                                ? `${hospital.city} · ${hospital.district} District`
+                                : `${hospital.district} District`}
+                            </p>
+                            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                              {hospital.address}
+                              {hospital.pincode ? ` · PIN ${hospital.pincode}` : ''}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {hospital.accreditation}
+                              {hospital.bedsCount ? ` · ${hospital.bedsCount} beds` : ''}
+                              {hospital.visitingHours ? ` · ${hospital.visitingHours}` : ''}
+                            </p>
+                          </div>
 
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {hospital.accreditation}
-                            {hospital.bedsCount ? ` · ${hospital.bedsCount} beds` : ''}
-                            {hospital.visitingHours ? ` · ${hospital.visitingHours}` : ''}
-                          </p>
+                          {/* Verification Details Banner */}
+                          {isVerifiedDetails ? (
+                            <div className="rounded-xl bg-emerald-500/8 border border-emerald-500/20 px-3 py-2 text-[11px] text-emerald-900 dark:text-emerald-200 space-y-0.5">
+                              <p className="font-semibold">
+                                Source: {hospital.verificationSource || hospital.sourceDataset || 'Official Health Department Register'}
+                              </p>
+                              <p className="opacity-85 font-mono-num">
+                                Checked: {hospital.verificationDate || 'Official Register'}
+                                {hospital.registrationNumber ? ` · Reg: ${hospital.registrationNumber}` : ''}
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                              <strong>Not Yet Verified:</strong> Listing imported from{' '}
+                              {hospital.sourceDataset || 'hospital directory'}; registration and contact details have not yet been confirmed against official registers.
+                            </div>
+                          )}
                         </div>
 
                         {/* 3. Departments / Specialities */}
                         <div className="pt-2.5 border-t border-black/5 dark:border-white/10 space-y-1">
                           <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                            Available Departments &amp; Specialities:
+                            Medical Specialities &amp; Departments:
                           </p>
                           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                             {hospital.departments.length > 0
                               ? hospital.departments.join(' · ')
-                              : hospital.rawSpecialties || 'Departments not listed in OGD dataset'}
+                              : hospital.rawSpecialties || 'Specialities not listed in directory dataset'}
                           </p>
-                          {hospital.sourceDataset && (
-                            <p className="text-[10px] text-slate-500 dark:text-slate-400 pt-0.5">
-                              Source: {hospital.sourceDataset}
-                            </p>
-                          )}
                         </div>
                       </div>
 
-                      {/* 4. Contact, Website, Maps & Actions */}
-                      <div className="space-y-2.5 pt-2 border-t border-black/5 dark:border-white/10">
-                        <div className="flex flex-wrap items-center gap-2">
+                      {/* 4. Full-width Horizontal Contact & Action Bar below Medical Specialities */}
+                      <div className="md:col-span-12 pt-3 border-t border-black/5 dark:border-white/10 w-full">
+                        <div className="w-full grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
                           {hospital.phone ? (
                             <a
                               href={`tel:${hospital.phone}`}
-                              className="min-h-[40px] px-3.5 rounded-xl bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-white dark:hover:bg-white/20"
+                              className="h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center sm:justify-start gap-1.5 hover:bg-white dark:hover:bg-white/20"
                             >
-                              <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              <Phone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                               <span className="font-mono-num">{hospital.phone}</span>
                             </a>
                           ) : (
-                            <span className="min-h-[40px] px-3 rounded-xl bg-black/5 dark:bg-white/5 text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
-                              <Phone className="w-3.5 h-3.5 opacity-60" />
-                              Phone not listed in dataset
+                            <span className="h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-black/5 dark:bg-white/5 text-[11px] text-slate-500 dark:text-slate-400 inline-flex items-center justify-center sm:justify-start gap-1.5">
+                              <Phone className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                              <span>Phone N/A</span>
                             </span>
                           )}
 
                           {hospital.email && (
                             <a
                               href={`mailto:${hospital.email}`}
-                              className="min-h-[40px] px-3 rounded-xl bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-white dark:hover:bg-white/20"
+                              className="h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center sm:justify-start gap-1.5 hover:bg-white dark:hover:bg-white/20"
                             >
-                              <Mail className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                              Email
+                              <Mail className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                              <span>Email</span>
                             </a>
                           )}
 
@@ -1573,11 +2040,10 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                               href={hospital.websiteUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="min-h-[40px] px-3.5 rounded-xl bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-white dark:hover:bg-white/20"
+                              className="h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center sm:justify-start gap-1.5 hover:bg-white dark:hover:bg-white/20"
                             >
-                              <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                              Website
-                              <ExternalLink className="w-3 h-3 opacity-60" />
+                              <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                              <span>Website</span>
                             </a>
                           )}
 
@@ -1585,33 +2051,33 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                             href={hospital.googleMapsUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="min-h-[40px] px-3.5 rounded-xl bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-white dark:hover:bg-white/20"
+                            className="h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center sm:justify-start gap-1.5 hover:bg-white dark:hover:bg-white/20"
                           >
-                            <MapPin className="w-3.5 h-3.5 text-rose-500" />
-                            Google Maps
+                            <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                            <span>Google Maps</span>
                           </a>
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => handleOpenHospitalDoctors(hospital.name, hospital.district)}
-                            className="flex-1 min-h-[44px] px-4 rounded-2xl liquid-glass-button text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2"
+                            onClick={() => {
+                              playTap();
+                              recordViewedHospital(hospital);
+                              setInspectedHospital(hospital);
+                            }}
+                            className="h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-white/80 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center sm:justify-start gap-1.5 hover:bg-white dark:hover:bg-white/20"
                           >
-                            <CalendarCheck2 className="w-4 h-4" />
-                            {docCount > 0
-                              ? `Consult Verified Doctors (${docCount}) & Book`
-                              : 'Find Verified Doctors Nearby'}
+                            <Info className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                            <span>Details</span>
                           </button>
 
                           {isAdmin && (
                             <button
                               type="button"
                               onClick={() => openVerifyModal(hospital)}
-                              className="min-h-[44px] px-3.5 rounded-2xl bg-white/80 dark:bg-white/10 border border-sky-500/30 text-sky-700 dark:text-sky-300 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-white dark:hover:bg-white/20"
+                              className="h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-white/80 dark:bg-white/10 border border-sky-500/30 text-sky-700 dark:text-sky-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-white dark:hover:bg-white/20"
                             >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              Verify / Photo
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>Verify / Update</span>
                             </button>
                           )}
 
@@ -1620,11 +2086,72 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                               type="button"
                               onClick={() => void deleteKeralaHospital(hospital.id)}
                               aria-label={`Remove ${hospital.name}`}
-                              className="min-h-[44px] px-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center justify-center hover:bg-rose-500/20"
+                              title={`Remove ${hospital.name}`}
+                              className="h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center justify-center hover:bg-rose-500/20"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <Trash2 className="w-4 h-4 shrink-0" />
                             </button>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenHospitalDoctors(hospital.name, hospital.district)}
+                            className="col-span-2 w-full order-last sm:order-none sm:w-auto sm:ml-auto h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap liquid-glass-button text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <CalendarCheck2 className="w-4 h-4 shrink-0" />
+                            <span>
+                              {docCount > 0
+                                ? `Book Appointment (${docCount} Doctors)`
+                                : 'Find Doctors & Book'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleSavedHospital(hospital)}
+                            aria-label={isSaved ? 'Remove saved hospital' : 'Save hospital offline'}
+                            title={isSaved ? 'Saved offline' : 'Save offline'}
+                            className={`sm:order-last h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap border text-xs font-semibold inline-flex items-center justify-center ${
+                              isSaved
+                                ? 'bg-sky-600/12 border-sky-500/35 text-sky-700 dark:text-sky-300'
+                                : 'bg-white/75 dark:bg-white/10 border-black/10 dark:border-white/15'
+                            }`}
+                          >
+                            {isSaved ? (
+                              <BookmarkCheck className="w-4 h-4 shrink-0" />
+                            ) : (
+                              <Bookmark className="w-4 h-4 shrink-0" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              playTap();
+                              const shareText = `${hospital.name}, ${hospital.city}, ${hospital.district}${hospital.phone ? ` · Tel: ${hospital.phone}` : ''} — ${hospital.googleMapsUrl}`;
+                              if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                                try {
+                                  await navigator.share({
+                                    title: hospital.name,
+                                    text: shareText,
+                                    url: hospital.googleMapsUrl,
+                                  });
+                                  return;
+                                } catch {
+                                  // User cancelled or share unsupported
+                                }
+                              }
+                              if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                await navigator.clipboard.writeText(shareText);
+                                showToast('Hospital details copied to clipboard.');
+                              }
+                            }}
+                            aria-label={`Share ${hospital.name}`}
+                            title={`Share ${hospital.name}`}
+                            className="sm:order-last h-[40px] px-[14px] py-[8px] rounded-xl whitespace-nowrap bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold inline-flex items-center justify-center"
+                          >
+                            <Share2 className="w-4 h-4 shrink-0" />
+                          </button>
                         </div>
                       </div>
                     </article>
@@ -1632,37 +2159,13 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                 })}
               </div>
 
-              {totalHospitalPages > 1 && (
-                <div className="flex items-center justify-center gap-3 pt-2">
-                  <button
-                    type="button"
-                    disabled={safeHospitalPage <= 1}
-                    onClick={() => {
-                      playTap();
-                      setHospitalPage((p) => Math.max(1, p - 1));
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="min-h-[42px] px-4 rounded-2xl liquid-glass disabled:opacity-40 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                    Previous Page
-                  </button>
-                  <span className="text-xs sm:text-sm font-mono-num text-slate-600 dark:text-slate-300">
-                    Page {safeHospitalPage} of {totalHospitalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safeHospitalPage >= totalHospitalPages}
-                    onClick={() => {
-                      playTap();
-                      setHospitalPage((p) => Math.min(totalHospitalPages, p + 1));
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="min-h-[42px] px-4 rounded-2xl liquid-glass disabled:opacity-40 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5"
-                  >
-                    Next Page
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
+              {visibleHospitals.length < filteredHospitals.length && (
+                <div
+                  ref={hospitalLoadSentinelRef}
+                  aria-hidden="true"
+                  className="h-6 flex items-center justify-center text-xs text-slate-400"
+                >
+                  Loading more Kerala hospitals...
                 </div>
               )}
             </>
@@ -1932,21 +2435,21 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
               </div>
 
               <div className="sm:col-span-6 space-y-1">
-                <label
-                  htmlFor="kerala-location-filter"
-                  className="text-xs font-medium text-slate-600 dark:text-slate-300"
-                >
-                  City, Hospital Name or Doctor
-                </label>
-                <input
-                  id="kerala-location-filter"
-                  type="text"
-                  value={locationSearch}
-                  onChange={(e) => setLocationSearch(e.target.value)}
-                  list="kerala-hospital-locations"
-                  placeholder="e.g., Kochi, KIMSHealth, Thiruvalla, Wayanad..."
-                  className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
-                />
+                  <label
+                    htmlFor="kerala-location-filter"
+                    className="text-xs font-medium text-slate-600 dark:text-slate-300"
+                  >
+                    Search Doctor by Name, Hospital, or Town
+                  </label>
+                  <input
+                    id="kerala-location-filter"
+                    type="text"
+                    value={locationSearch}
+                    onChange={(e) => setLocationSearch(e.target.value)}
+                    list="kerala-hospital-locations"
+                    placeholder="e.g., Dr. Nair, Kochi, KIMSHealth, Cardiology..."
+                    className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
+                  />
                 <datalist id="kerala-hospital-locations">
                   {availableLocationsInDistrict.map((loc) => (
                     <option key={loc} value={loc} />
@@ -2325,7 +2828,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                             {/* Available Appointment Slots */}
                             <div className="pt-3 border-t border-black/5 dark:border-white/10 space-y-2">
                               <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                                Select an available appointment slot:
+                                Select an OPD schedule slot (subject to hospital desk confirmation; no live EMR connection):
                               </p>
                               <div className="grid grid-cols-3 gap-2">
                                 {availableSlots.map((slot) => {
@@ -2471,7 +2974,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                     <div className="flex items-center justify-between text-amber-700 dark:text-amber-300 font-semibold">
                       <span className="inline-flex items-center gap-1">
                         <Crown className="w-3.5 h-3.5" />
-                        SERVEON PLUS ({bookingFeePreview.discountPercent}% OFF)
+                        MEDICARE PLUS ({bookingFeePreview.discountPercent}% OFF)
                       </span>
                       <span className="font-mono-num">
                         -{formatINR(bookingFeePreview.discountAmountINR)}
@@ -2757,6 +3260,23 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   </select>
                 </div>
 
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Hospital Category *
+                  </label>
+                  <select
+                    value={addPrimaryCategory}
+                    onChange={(e) => setAddPrimaryCategory(e.target.value as HospitalCategory)}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
+                  >
+                    {HOSPITAL_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                     Verified Contact Phone
@@ -2815,7 +3335,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
 
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                    Hospital Category / Accreditation
+                    Hospital Accreditation / Details
                   </label>
                   <input
                     type="text"
@@ -2875,6 +3395,32 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   <>
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        Verification Source
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={addVerificationSource}
+                        onChange={(e) => setAddVerificationSource(e.target.value)}
+                        placeholder="e.g., Kerala Clinical Establishment Register"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        Registration No. (Only if confirmed)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={64}
+                        value={addRegistrationNo}
+                        onChange={(e) => setAddRegistrationNo(e.target.value)}
+                        placeholder="Leave blank if unavailable"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl text-sm font-mono-num liquid-glass-input outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                         Verified Original Photo URL (Official / Wikimedia only)
                       </label>
                       <input
@@ -2906,7 +3452,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                         onChange={(e) => setAddDetailsVerified(e.target.checked)}
                         className="w-4 h-4 rounded"
                       />
-                      Mark hospital details as Admin Verified immediately
+                      Mark hospital as VERIFIED immediately (otherwise saved as Not Yet Verified)
                     </label>
                   </>
                 )}
@@ -2929,7 +3475,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                     ? 'Saving...'
                     : isAdmin
                     ? 'Save Hospital to Directory'
-                    : 'Submit for Verification'}
+                    : 'Submit (Not Yet Verified)'}
                 </button>
               </div>
             </motion.form>
@@ -2978,6 +3524,115 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
               </div>
 
               <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Hospital Category
+                    </label>
+                    <select
+                      value={verifyPrimaryCategory}
+                      onChange={(e) =>
+                        setVerifyPrimaryCategory(e.target.value as HospitalCategory)
+                      }
+                      className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
+                    >
+                      {HOSPITAL_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Ownership Type
+                    </label>
+                    <select
+                      value={verifyOwnership}
+                      onChange={(e) =>
+                        setVerifyOwnership(e.target.value as HospitalOwnershipType)
+                      }
+                      className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
+                    >
+                      <option value="Public / Government">Public / Government</option>
+                      <option value="Private">Private</option>
+                      <option value="Not Verified">Not Verified</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Verification Source
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={160}
+                      value={verifyVerificationSource}
+                      onChange={(e) => setVerifyVerificationSource(e.target.value)}
+                      placeholder="e.g., Kerala Clinical Establishment Register"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Verification Date
+                    </label>
+                    <input
+                      type="date"
+                      value={verifyVerificationDate}
+                      onChange={(e) => setVerifyVerificationDate(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 rounded-xl text-sm font-mono-num liquid-glass-input outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Registration Number (if confirmed)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={64}
+                      value={verifyRegistrationNo}
+                      onChange={(e) => setVerifyRegistrationNo(e.target.value)}
+                      placeholder="Optional official reg no."
+                      className="w-full min-h-[44px] px-3.5 rounded-xl text-sm font-mono-num liquid-glass-input outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Verified Contact Phone
+                    </label>
+                    <input
+                      type="tel"
+                      maxLength={40}
+                      value={verifyPhone}
+                      onChange={(e) => setVerifyPhone(e.target.value)}
+                      placeholder="Leave blank if unverified"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl text-sm font-mono-num liquid-glass-input outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Official Website URL
+                  </label>
+                  <input
+                    type="url"
+                    maxLength={240}
+                    value={verifyWebsite}
+                    onChange={(e) => setVerifyWebsite(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
+                  />
+                </div>
+
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                     Original Hospital Exterior Photo URL (official gallery or Wikimedia only)
@@ -3006,53 +3661,6 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                      Ownership Type
-                    </label>
-                    <select
-                      value={verifyOwnership}
-                      onChange={(e) =>
-                        setVerifyOwnership(e.target.value as HospitalOwnershipType)
-                      }
-                      className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
-                    >
-                      <option value="Public / Government">Public / Government</option>
-                      <option value="Private">Private</option>
-                      <option value="Not Verified">Not Verified</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                      Verified Contact Phone
-                    </label>
-                    <input
-                      type="tel"
-                      maxLength={40}
-                      value={verifyPhone}
-                      onChange={(e) => setVerifyPhone(e.target.value)}
-                      placeholder="Optional"
-                      className="w-full min-h-[44px] px-3.5 rounded-xl text-sm font-mono-num liquid-glass-input outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                    Official Website URL
-                  </label>
-                  <input
-                    type="url"
-                    maxLength={240}
-                    value={verifyWebsite}
-                    onChange={(e) => setVerifyWebsite(e.target.value)}
-                    placeholder="https://..."
-                    className="w-full min-h-[44px] px-3.5 rounded-xl text-sm liquid-glass-input outline-none"
-                  />
-                </div>
-
                 <div className="flex flex-col gap-2 pt-1">
                   <label className="flex items-center gap-2 text-xs font-medium">
                     <input
@@ -3061,7 +3669,7 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                       onChange={(e) => setVerifyDetailsFlag(e.target.checked)}
                       className="w-4 h-4 rounded"
                     />
-                    Hospital Details Cross-Checked &amp; Verified
+                    Mark Status as VERIFIED (Uncheck to mark &ldquo;Not Yet Verified&rdquo;)
                   </label>
                   <label className="flex items-center gap-2 text-xs font-medium">
                     <input
@@ -3089,13 +3697,276 @@ export const DoctorFinderView: React.FC<DoctorFinderViewProps> = ({ onBack }) =>
                   disabled={verifyBusy}
                   className="flex-1 min-h-[46px] rounded-2xl liquid-glass-button disabled:opacity-60 text-white text-sm font-semibold"
                 >
-                  {verifyBusy ? 'Saving...' : 'Save Verification'}
+                  {verifyBusy ? 'Saving...' : 'Save Verification Status'}
                 </button>
               </div>
             </motion.form>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Hospital Full Details Modal */}
+      <AnimatePresence>
+        {inspectedHospital && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setInspectedHospital(null)}
+          >
+            <motion.div
+              initial={{ y: 24, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 24, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="liquid-glass-strong rounded-t-3xl sm:rounded-3xl max-w-2xl w-full p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-sky-600 dark:text-sky-400">
+                    {inspectedHospital.ownershipType} · {inspectedHospital.district} District
+                  </p>
+                  <h3 className="font-display font-bold text-xl leading-snug mt-0.5">
+                    {inspectedHospital.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectedHospital(null)}
+                  className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <HospitalMedia
+                imageUrl={inspectedHospital.imageUrl}
+                photoVerified={inspectedHospital.photoVerified}
+                photoSource={inspectedHospital.photoSource}
+                hospitalName={inspectedHospital.name}
+                district={inspectedHospital.district}
+                city={inspectedHospital.city}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-2xl bg-white/65 dark:bg-white/5 p-3.5 space-y-1.5">
+                  <p className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                    Location &amp; Hours
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {inspectedHospital.address}
+                    {inspectedHospital.pincode ? ` · PIN ${inspectedHospital.pincode}` : ''}
+                  </p>
+                  <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    {getHospitalOpenStatus(inspectedHospital.visitingHours).label}
+                    {inspectedHospital.visitingHours ? ` (${inspectedHospital.visitingHours})` : ''}
+                  </p>
+                  {hospitalDistanceMap.get(inspectedHospital.id) !== undefined && (
+                    <p className="font-mono-num text-sky-700 dark:text-sky-300 font-semibold">
+                      {formatStraightLineKm(hospitalDistanceMap.get(inspectedHospital.id))} straight-line from you
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-2xl bg-white/65 dark:bg-white/5 p-3.5 space-y-1.5">
+                  <p className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    Verification &amp; Accreditation
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    {inspectedHospital.accreditation || 'Accreditation not specified'}
+                  </p>
+                  <p className="text-slate-500 dark:text-slate-400">
+                    Source: {inspectedHospital.verificationSource || inspectedHospital.sourceDataset || 'Kerala Health Directory'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-white/65 dark:bg-white/5 p-3.5 space-y-1 text-xs">
+                <p className="font-semibold text-slate-700 dark:text-slate-200">
+                  Departments &amp; Specialities
+                </p>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {inspectedHospital.departments.length > 0
+                    ? inspectedHospital.departments.join(' · ')
+                    : inspectedHospital.rawSpecialties || 'Specialities not listed'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {inspectedHospital.phone && (
+                  <a
+                    href={`tel:${inspectedHospital.phone}`}
+                    className="min-h-[42px] px-4 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 text-xs font-semibold inline-flex items-center gap-1.5 font-mono-num"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                    {inspectedHospital.phone}
+                  </a>
+                )}
+                <a
+                  href={inspectedHospital.googleMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] px-4 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-rose-500" />
+                  Get Directions
+                </a>
+                <button
+                  type="button"
+                  onClick={() => toggleSavedHospital(inspectedHospital)}
+                  className="min-h-[42px] px-4 rounded-xl bg-white/80 dark:bg-white/10 border border-black/10 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  {savedIdSet.has(inspectedHospital.id) ? (
+                    <BookmarkCheck className="w-3.5 h-3.5 text-sky-600" />
+                  ) : (
+                    <Bookmark className="w-3.5 h-3.5" />
+                  )}
+                  {savedIdSet.has(inspectedHospital.id) ? 'Saved Offline' : 'Save Offline'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = inspectedHospital;
+                    setInspectedHospital(null);
+                    handleOpenHospitalDoctors(target.name, target.district);
+                  }}
+                  className="flex-1 min-h-[42px] px-4 rounded-xl liquid-glass-button text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <CalendarCheck2 className="w-4 h-4" />
+                  Find Doctors &amp; Book
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Appointment Reschedule Modal */}
+      {rescheduleTarget && (() => {
+        const doc = VERIFIED_KERALA_DOCTORS.find((d) => d.id === rescheduleTarget.doctorId);
+        const slots = doc ? buildDoctorSlots(doc) : [];
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setRescheduleTarget(null)}
+          >
+            <form
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!rescheduleDate || !rescheduleTime) {
+                  showToast('Select a new date and consultation slot.');
+                  return;
+                }
+                setRescheduleBusy(true);
+                try {
+                  await rescheduleDoctorAppointment(
+                    rescheduleTarget.id,
+                    rescheduleDate,
+                    rescheduleTime
+                  );
+                  setRescheduleTarget(null);
+                } finally {
+                  setRescheduleBusy(false);
+                }
+              }}
+              className="liquid-glass-strong rounded-3xl max-w-md w-full p-6 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-bold text-lg">Reschedule Visit</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {rescheduleTarget.doctorName} · {rescheduleTarget.hospitalName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRescheduleTarget(null)}
+                  className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-black/5"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {slots.length > 0 && (
+                <div className="grid grid-cols-2 gap-2">
+                  {slots.map((slot) => {
+                    const active =
+                      rescheduleDate === slot.dateIso && rescheduleTime === slot.time;
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        onClick={() => {
+                          setRescheduleDate(slot.dateIso);
+                          setRescheduleTime(slot.time);
+                        }}
+                        className={`p-2.5 rounded-xl border text-left text-xs ${
+                          active
+                            ? 'bg-sky-600 text-white border-sky-500'
+                            : 'bg-white/75 dark:bg-white/10 border-black/8 dark:border-white/12'
+                        }`}
+                      >
+                        <p className="font-semibold">{slot.dayLabel}</p>
+                        <p className="font-mono-num opacity-90">{slot.time}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    min={new Date().toISOString().slice(0, 10)}
+                    value={rescheduleDate}
+                    onChange={(e) => setRescheduleDate(e.target.value)}
+                    required
+                    className="w-full min-h-[42px] px-3 rounded-xl text-xs font-mono-num liquid-glass-input outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Time Slot
+                  </label>
+                  <input
+                    type="text"
+                    value={rescheduleTime}
+                    onChange={(e) => setRescheduleTime(e.target.value)}
+                    required
+                    placeholder="10:30 AM"
+                    className="w-full min-h-[42px] px-3 rounded-xl text-xs font-mono-num liquid-glass-input outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRescheduleTarget(null)}
+                  className="flex-1 min-h-[44px] rounded-2xl bg-white/75 dark:bg-white/10 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={rescheduleBusy}
+                  className="flex-1 min-h-[44px] rounded-2xl liquid-glass-button text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  {rescheduleBusy ? 'Saving...' : 'Save New Time'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {payingAppointment && (
         <PaymentCheckoutModal

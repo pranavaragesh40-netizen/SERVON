@@ -4,34 +4,34 @@ import {
   Award,
   Bell,
   Building2,
-  CalendarClock,
   CheckCircle2,
   Crown,
   Download,
   HeartPulse,
+  Pill,
   Plus,
   ShieldCheck,
-  Sparkles,
   Stethoscope,
   Trash2,
+  Truck,
   UserPlus,
   Users,
-  Wrench,
 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { useServeon } from '../context/ServeonContext';
 import type { FamilyMember, MembershipPlanConfig } from '../types';
 import { downloadPaymentReceipt, formatINR } from '../utils/feedback';
+import { BrandLogo } from './BrandLogo';
 import { PaymentCheckoutModal } from './PaymentCheckoutModal';
 
 interface PremiumMembershipDashboardProps {
   onNavigateToDoctors?: () => void;
-  onNavigateToServices?: () => void;
+  onNavigateToPharmacy?: () => void;
 }
 
 export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProps> = ({
   onNavigateToDoctors,
-  onNavigateToServices,
+  onNavigateToPharmacy,
 }) => {
   const {
     user,
@@ -72,7 +72,7 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
 
   const upcomingDoctorApts = doctorAppointments.filter((d) => d.status !== 'cancelled').slice(0, 3);
   const recentHealthOrPlusTx = paymentTransactions
-    .filter((t) => t.purpose === 'membership' || t.purpose === 'doctor_appointment')
+    .filter((t) => t.purpose === 'membership' || t.purpose === 'doctor_appointment' || t.purpose === 'medicine_order')
     .slice(0, 4);
 
   const handleAddFamilyMember = async (e: React.FormEvent) => {
@@ -112,22 +112,24 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
   };
 
   return (
-    <div id="serveon-plus-section" className="space-y-6">
-      {/* Luxurious Gold & Dark Liquid Glass Membership Hero */}
-      <div className="plus-gold-glass rounded-3xl p-5 sm:p-7 space-y-5 relative overflow-hidden">
+    <div id="medicare-plus-section" className="space-y-6">
+      <div className="plus-gold-glass rounded-2xl p-5 sm:p-6 space-y-5 relative overflow-hidden">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full plus-gold-badge text-[11px] font-bold tracking-wide uppercase">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+              <BrandLogo size="xs" />
               <Crown className="w-3.5 h-3.5" />
-              {isPlusActive ? `${currentPlanConfig?.name || 'SERVEON PLUS'} ACTIVE` : 'SERVEON PLUS MEMBERSHIP'}
+              <span>
+                {isPlusActive ? `${currentPlanConfig?.name || 'MEDICARE PLUS'} Active` : 'MEDICARE PLUS Care Plan'}
+              </span>
             </div>
-            <h2 className="font-display font-bold text-2xl sm:text-3xl tracking-tight">
-              Healthcare &amp; Home Care Privileges
+            <h2 className="font-display font-semibold text-xl sm:text-2xl tracking-tight text-slate-900 dark:text-white">
+              Pharmacy &amp; Doctor Care Privileges
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-2xl">
               {isPlusActive
-                ? `Valid until ${membership.validUntil || 'Next Billing'} · Priority technician dispatch & verified Kerala doctor privileges active.`
-                : 'Unlock priority hospital appointments, discounted verified doctor visits, family profiles, and exclusive appliance savings across India.'}
+                ? `Valid until ${membership.validUntil || 'Next Billing'} · Free Standard/Economy medicine delivery & priority doctor booking active.`
+                : 'Unlock ₹0 medicine delivery, partner pharmacy discounts, priority Kerala doctor slots, and family health checkup benefits.'}
             </p>
           </div>
 
@@ -143,7 +145,7 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
           )}
         </div>
 
-        {/* Quota Progress & Benefit Matrix */}
+        {/* Benefit Matrix */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-2xl bg-white/65 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
@@ -153,7 +155,7 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
             <p className="font-mono-num font-bold text-lg">
               {isPlusActive
                 ? `${currentPlanConfig?.doctorDiscountPercent || 0}% Off Participating`
-                : 'Up to 35% Off'}
+                : 'Up to 30% Off'}
             </p>
             <p className="text-[11px] text-slate-600 dark:text-slate-400">
               {isPlusActive
@@ -161,7 +163,7 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
                 : 'Up to 12 discounted consultations/year with participating doctors'}
             </p>
             {isPlusActive && totalQuota > 0 && (
-              <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden pt-0">
+              <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                 <div
                   className="h-full bg-amber-500 rounded-full transition-all"
                   style={{ width: `${quotaPercent}%` }}
@@ -171,32 +173,30 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
           </div>
 
           <div className="rounded-2xl bg-white/65 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-sky-700 dark:text-sky-300">
-              <Wrench className="w-4 h-4" />
-              AC, Fridge &amp; Washer
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              <Truck className="w-4 h-4" />
+              Medicine Delivery
             </div>
             <p className="font-mono-num font-bold text-lg">
-              {isPlusActive
-                ? `${currentPlanConfig?.acDiscountPercent || 20}% AC · ${currentPlanConfig?.fridgeWasherDiscountPercent || 15}% Appliance`
-                : 'Up to 25% Off'}
+              {isPlusActive && currentPlanConfig?.freeMedicineDelivery ? '₹0 Delivery Fee' : '₹0 on Standard'}
             </p>
             <p className="text-[11px] text-slate-600 dark:text-slate-400">
-              Plus reduced ₹{currentPlanConfig?.reducedInspectionFeeINR ?? 99} inspection fee
+              Zero standard &amp; economy delivery fee across verified pharmacies
             </p>
           </div>
 
           <div className="rounded-2xl bg-white/65 dark:bg-white/5 border border-black/5 dark:border-white/10 p-4 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-              <CalendarClock className="w-4 h-4" />
-              Installations &amp; Priority
+            <div className="flex items-center gap-2 text-xs font-semibold text-sky-700 dark:text-sky-300">
+              <Pill className="w-4 h-4" />
+              Pharmacy Partner Savings
             </div>
             <p className="font-mono-num font-bold text-lg">
               {isPlusActive
-                ? `${currentPlanConfig?.installationDiscountPercent || 18}% Install Off`
-                : 'Priority Dispatch'}
+                ? `${currentPlanConfig?.pharmacyDiscountPercent || 8}% Extra Off`
+                : 'Up to 12% Extra Off'}
             </p>
             <p className="text-[11px] text-slate-600 dark:text-slate-400">
-              AC, TV &amp; CCTV installation discount + faster appointment queues
+              Additional PLUS savings on OTC &amp; wellness medicines
             </p>
           </div>
 
@@ -236,13 +236,13 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-display font-bold text-lg">{plan.name}</span>
                       {isYearly && (
-                        <span className="px-2.5 py-0.5 rounded-full plus-gold-badge text-[10px] font-bold">
-                          BEST VALUE
+                        <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase">
+                          Best Value
                         </span>
                       )}
                       {isCurrent && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
-                          CURRENT PLAN
+                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 uppercase">
+                          Current Plan
                         </span>
                       )}
                     </div>
@@ -306,7 +306,7 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
         </div>
       </div>
 
-      {/* Family Members & Digital Health Appointments */}
+      {/* Family Members & Digital Health Checkups */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="liquid-glass rounded-3xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
@@ -439,7 +439,6 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
           )}
         </div>
 
-        {/* Verified Hospital Health Check-up Packages */}
         <div className="liquid-glass rounded-3xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -492,26 +491,26 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
             ))}
           </div>
 
-          {onNavigateToServices && (
+          {onNavigateToPharmacy && (
             <button
               type="button"
-              onClick={onNavigateToServices}
-              className="w-full min-h-[42px] rounded-2xl bg-white/70 dark:bg-white/10 border border-black/10 dark:border-white/15 text-xs font-semibold flex items-center justify-center gap-2"
+              onClick={onNavigateToPharmacy}
+              className="w-full min-h-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              Use Member Home Service Discounts Across All 15 Services
+              <Pill className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+              Order Medicines with Free Member Delivery
             </button>
           )}
         </div>
       </div>
 
-      {/* Digital Health & Membership Transaction History */}
+      {/* Recent Transactions */}
       {recentHealthOrPlusTx.length > 0 && (
         <div className="liquid-glass rounded-3xl p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-display font-bold text-base flex items-center gap-2">
               <Activity className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-              Recent Membership &amp; Consultation Receipts
+              Recent Pharmacy, Consultation &amp; Membership Receipts
             </h3>
             <span className="text-[11px] text-slate-500 flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
@@ -527,12 +526,13 @@ export const PremiumMembershipDashboard: React.FC<PremiumMembershipDashboardProp
                 <div>
                   <p className="font-semibold">
                     {tx.purpose === 'membership'
-                      ? `SERVEON PLUS (${tx.membershipPlanId.toUpperCase()})`
-                      : `Doctor Consultation (${tx.bookingId})`}
+                      ? `MEDICARE PLUS (${tx.membershipPlanId.toUpperCase()})`
+                      : tx.purpose === 'doctor_appointment'
+                        ? `Doctor Consultation (${tx.bookingId})`
+                        : `Pharmacy Order (${tx.bookingId})`}
                   </p>
                   <p className="font-mono-num text-[11px] text-slate-500">
                     {tx.receiptNumber || tx.id} · {tx.status.toUpperCase()}
-                    {tx.id.startsWith('TXN-DEMO-') ? ' · DIGI FEST DEMO' : ''}
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5">

@@ -1,0 +1,200 @@
+export type DiagnosticModality =
+  | 'Blood Tests'
+  | 'X-Ray'
+  | 'CT Scan'
+  | 'MRI'
+  | 'Ultrasound';
+
+export interface DiagnosticLabCentre {
+  id: string;
+  name: string;
+  district: string;
+  city: string;
+  address: string;
+  phone: string;
+  operatingHours: string;
+  modalities: DiagnosticModality[];
+  highlights: string;
+  appointmentInfo: string;
+  accreditation: string;
+  googleMapsUrl: string;
+}
+
+export const DIAGNOSTIC_MODALITIES: DiagnosticModality[] = [
+  'Blood Tests',
+  'X-Ray',
+  'CT Scan',
+  'MRI',
+  'Ultrasound',
+];
+
+export const VERIFIED_DIAGNOSTIC_CENTRES: DiagnosticLabCentre[] = [
+  {
+    id: 'lab-amrita-ekm',
+    name: 'Amrita Central Diagnostic Laboratory & Radiology Wing',
+    district: 'Ernakulam',
+    city: 'Kochi',
+    address: 'AIMS Ponekkara, Edappally, Kochi 682041',
+    phone: '0484-2851234',
+    operatingHours: '24 Hours Open (Routine Blood Sampling 06:30 AM – 06:00 PM)',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: '3T MRI, 256-slice CT, NABL Clinical Pathology, HbA1c & Cardiac Markers',
+    appointmentInfo: 'Walk-in for fasting blood tests 06:30–10:30 AM; call radiology desk for MRI/CT slot.',
+    accreditation: 'NABH & NABL Accredited Hospital Lab',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Amrita+Hospital+Edappally+Kochi',
+  },
+  {
+    id: 'lab-ddrc-ekm',
+    name: 'DDRC Agilus Diagnostics — Panampilly Nagar',
+    district: 'Ernakulam',
+    city: 'Kochi',
+    address: 'Panampilly Nagar Main Avenue, Kochi 682036',
+    phone: '0484-2318080',
+    operatingHours: 'Mon–Sat 06:30 AM – 07:00 PM · Sun 07:00 AM – 01:00 PM',
+    modalities: ['Blood Tests', 'Ultrasound'],
+    highlights: 'CBC, Lipid Profile, Thyroid TSH, HbA1c, Liver & Kidney Function Panels',
+    appointmentInfo: 'Morning walk-in sample collection from 06:30 AM; call desk to schedule home sample collection.',
+    accreditation: 'NABL Accredited Clinical Reference Laboratory',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=DDRC+Agilus+Panampilly+Nagar+Kochi',
+  },
+  {
+    id: 'lab-lakeshore-ekm',
+    name: 'VPS Lakeshore Diagnostics & Imaging Centre',
+    district: 'Ernakulam',
+    city: 'Kochi',
+    address: 'NH-66 Bypass, Nettoor, Maradu, Kochi 682040',
+    phone: '0484-2701032',
+    operatingHours: '24×7 Emergency Imaging · Outpatient Lab 07:00 AM – 07:00 PM',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'Digital X-Ray, Multi-detector CT, MRI, Pathology & Preventive Lab Panels',
+    appointmentInfo: 'Doctor prescription / requisition slip required for CT & MRI scans; call imaging desk.',
+    accreditation: 'NABH Accredited Tertiary Hospital Department',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=VPS+Lakeshore+Hospital+Kochi',
+  },
+  {
+    id: 'lab-gmc-tvm',
+    name: 'Govt. Medical College Central Diagnostic Lab & CT/MRI',
+    district: 'Thiruvananthapuram',
+    city: 'Thiruvananthapuram',
+    address: 'Medical College PO, Ulloor, Thiruvananthapuram 695011',
+    phone: '0471-2528300',
+    operatingHours: '24×7 Casualty Diagnostics · Routine OPD Lab 08:00 AM – 02:00 PM',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'Government tertiary biochemistry, hematology, X-ray, CT and MRI services',
+    appointmentInfo: 'Register at outpatient lab counter with clinician requisition form.',
+    accreditation: 'Directorate of Medical Education (DME Kerala)',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Government+Medical+College+Thiruvananthapuram',
+  },
+  {
+    id: 'lab-kims-tvm',
+    name: 'KIMSHEALTH Laboratory Medicine & Radiology',
+    district: 'Thiruvananthapuram',
+    city: 'Thiruvananthapuram',
+    address: 'Anayara PO, Thiruvananthapuram 695029',
+    phone: '0471-2941000',
+    operatingHours: '24 Hours Open (Outpatient Checkups 07:00 AM – 05:00 PM)',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'Comprehensive Pathology, Digital Radiography, CT Angiography & 3T MRI',
+    appointmentInfo: 'Prior slot recommended for MRI/CT and Executive Health Checkups.',
+    accreditation: 'NABH & NABL Accredited Hospital Facility',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=KIMSHEALTH+Hospital+Thiruvananthapuram',
+  },
+  {
+    id: 'lab-gmc-kkd',
+    name: 'Govt. Medical College Pathology & Radiology — Kozhikode',
+    district: 'Kozhikode',
+    city: 'Kozhikode',
+    address: 'Medical College PO, Kozhikode 673008',
+    phone: '0495-2350216',
+    operatingHours: '24×7 Casualty Imaging · OPD Lab 08:00 AM – 02:00 PM',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'Public tertiary pathology, microbiology, digital X-ray & CT/MRI',
+    appointmentInfo: 'OPD token and physician test slip required at diagnostic counter.',
+    accreditation: 'DME Kerala Government Medical College Hospital',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Government+Medical+College+Kozhikode',
+  },
+  {
+    id: 'lab-baby-kkd',
+    name: 'Baby Memorial Hospital Diagnostic & MRI Centre',
+    district: 'Kozhikode',
+    city: 'Kozhikode',
+    address: 'Indira Gandhi Road, Arayidathupalam, Kozhikode 673004',
+    phone: '0495-2723272',
+    operatingHours: '24×7 Diagnostic & Imaging Services',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'NABL Clinical Lab, High-field MRI, Spiral CT & Ultrasound',
+    appointmentInfo: 'Call hospital diagnostic desk to reserve fasting package or scan slot.',
+    accreditation: 'NABH Accredited Hospital Diagnostics',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Baby+Memorial+Hospital+Kozhikode',
+  },
+  {
+    id: 'lab-jubilee-tsr',
+    name: 'Jubilee Mission Diagnostic Imaging & Clinical Lab',
+    district: 'Thrissur',
+    city: 'Thrissur',
+    address: 'Bishop Alapatt Road, East Fort, Thrissur 680005',
+    phone: '0487-2432200',
+    operatingHours: '24 Hours Open',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'Blood Chemistry, Hormonal Assays, CT Scan, MRI & Sonography',
+    appointmentInfo: 'Walk-in morning sample desk (07:00 AM); book radiology slots via hospital phone.',
+    accreditation: 'Medical College Teaching Hospital Diagnostics',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Jubilee+Mission+Medical+College+Thrissur',
+  },
+  {
+    id: 'lab-caritas-ktm',
+    name: 'Caritas Hospital Laboratory & 3T MRI Scan Centre',
+    district: 'Kottayam',
+    city: 'Kottayam',
+    address: 'Thellakom PO, Kottayam 686630',
+    phone: '0481-2790025',
+    operatingHours: '24 Hours Open (Routine Lab 06:30 AM – 07:00 PM)',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'Automated Hematology, 3T MRI, 128-slice CT, Digital X-Ray & USG',
+    appointmentInfo: 'Carry physician prescription for imaging; fasting blood tests start 06:30 AM.',
+    accreditation: 'NABH Accredited Tertiary Centre',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Caritas+Hospital+Kottayam',
+  },
+  {
+    id: 'lab-pushpagiri-pta',
+    name: 'Pushpagiri Medical College Diagnostics & Scan Wing',
+    district: 'Pathanamthitta',
+    city: 'Thiruvalla',
+    address: 'Pushpagiri Campus, Thiruvalla 689101',
+    phone: '0469-2700755',
+    operatingHours: '24 Hours Open',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'Pathology, Biochemistry, Digital X-Ray, CT & MRI Imaging',
+    appointmentInfo: 'Call outpatient diagnostic reception for MRI scheduling.',
+    accreditation: 'NABH Accredited Medical College Hospital',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Pushpagiri+Medical+College+Thiruvalla',
+  },
+  {
+    id: 'lab-mims-knr',
+    name: 'Aster MIMS Kannur Laboratory & Radiology Centre',
+    district: 'Kannur',
+    city: 'Kannur',
+    address: 'Chala East, NH 66, Kannur 670621',
+    phone: '0497-2700000',
+    operatingHours: '24 Hours Open',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound'],
+    highlights: 'Blood Panels, Digital X-Ray, CT, MRI & Echocardiography',
+    appointmentInfo: 'Same-day digital lab reporting; pre-book contrast CT & MRI by phone.',
+    accreditation: 'Hospital Radiology & Clinical Lab',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Aster+MIMS+Kannur',
+  },
+  {
+    id: 'lab-gh-alp',
+    name: 'General Hospital Alappuzha Diagnostic Lab & Imaging',
+    district: 'Alappuzha',
+    city: 'Alappuzha',
+    address: 'Near Iron Bridge, Alappuzha 688011',
+    phone: '0477-2253324',
+    operatingHours: 'Mon–Sat 08:00 AM – 01:30 PM (Casualty X-Ray/Lab 24×7)',
+    modalities: ['Blood Tests', 'X-Ray', 'CT Scan', 'Ultrasound'],
+    highlights: 'Government district public health laboratory, X-ray and CT services',
+    appointmentInfo: 'Subsidized government lab testing with outpatient/casualty slip.',
+    accreditation: 'Kerala Health Services Dept (DHS)',
+    googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=General+Hospital+Alappuzha',
+  },
+];

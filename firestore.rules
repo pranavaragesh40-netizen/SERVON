@@ -38,64 +38,239 @@ service cloud.firestore {
       );
     }
 
-    function isCoreServiceId(serviceId) {
-      return serviceId in [
-        'washing-machine',
-        'air-conditioner',
-        'cctv',
-        'refrigerator',
-        'fan',
-        'air-cooler',
-        'sofa-cleaning',
-        'car-cleaning',
-        'tv-installation',
-        'microwave',
-        'dishwasher',
-        'water-purifier',
-        'electrical',
-        'plumbing',
-        'home-cleaning'
-      ];
-    }
-
     // 2. Validation Blueprints
-    function isValidService(data) {
+    function isValidPharmacy(data) {
       return data.keys().hasAll([
-        'id', 'name', 'categoryGroup', 'tagline', 'description',
-        'imageUrl', 'startingPrice', 'rating', 'reviewCount',
-        'durationEstimate', 'isActive', 'subServices', 'updatedAt'
+        'id', 'name', 'drugLicenseNo', 'district', 'city', 'address',
+        'pincode', 'phone', 'operatingHours', 'isVerified', 'verifiedBySource',
+        'supportsCod', 'supportsExpressDelivery', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'id', 'name', 'categoryGroup', 'tagline', 'description',
-        'imageUrl', 'startingPrice', 'rating', 'reviewCount',
-        'durationEstimate', 'isActive', 'subServices', 'updatedAt'
+        'id', 'name', 'drugLicenseNo', 'district', 'city', 'address',
+        'pincode', 'phone', 'operatingHours', 'isVerified', 'verifiedBySource',
+        'supportsCod', 'supportsExpressDelivery', 'updatedAt'
       ]) &&
       isValidId(data.id) &&
-      data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
-      data.categoryGroup in ['appliance', 'cleaning'] &&
-      data.tagline is string && data.tagline.size() >= 4 && data.tagline.size() <= 140 &&
-      data.description is string && data.description.size() >= 10 && data.description.size() <= 500 &&
-      data.imageUrl is string && data.imageUrl.size() >= 5 && data.imageUrl.size() <= 300 &&
-      data.startingPrice is number && data.startingPrice >= 0 && data.startingPrice <= 500000 &&
-      data.rating is number && data.rating >= 0 && data.rating <= 5 &&
-      data.reviewCount is number && data.reviewCount >= 0 && data.reviewCount <= 1000000 &&
-      data.durationEstimate is string && data.durationEstimate.size() >= 2 && data.durationEstimate.size() <= 40 &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+      data.drugLicenseNo is string && data.drugLicenseNo.size() >= 4 && data.drugLicenseNo.size() <= 64 &&
+      data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
+      data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+      data.address is string && data.address.size() >= 4 && data.address.size() <= 240 &&
+      data.pincode is string && data.pincode.size() <= 10 &&
+      data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 32 &&
+      data.operatingHours is string && data.operatingHours.size() <= 80 &&
+      data.isVerified is bool &&
+      data.verifiedBySource is string && data.verifiedBySource.size() <= 160 &&
+      data.supportsCod is bool &&
+      data.supportsExpressDelivery is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMedicine(data) {
+      return data.keys().hasAll([
+        'id', 'pharmacyId', 'pharmacyName', 'pharmacyLicenseNo', 'name',
+        'genericComposition', 'manufacturer', 'packSize', 'category',
+        'description', 'usageNote', 'imageUrl', 'mrp', 'sellingPrice',
+        'stockQty', 'inStock', 'prescriptionRequired', 'isActive', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'pharmacyId', 'pharmacyName', 'pharmacyLicenseNo', 'name',
+        'genericComposition', 'manufacturer', 'packSize', 'category',
+        'productType', 'strength', 'usedFor',
+        'description', 'usageNote', 'warnings', 'imageUrl', 'imageSource',
+        'mrp', 'sellingPrice', 'stockQty', 'inStock', 'prescriptionRequired',
+        'isActive', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.pharmacyId) &&
+      data.pharmacyName is string && data.pharmacyName.size() >= 2 && data.pharmacyName.size() <= 140 &&
+      data.pharmacyLicenseNo is string && data.pharmacyLicenseNo.size() >= 4 && data.pharmacyLicenseNo.size() <= 64 &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+      data.genericComposition is string && data.genericComposition.size() >= 2 && data.genericComposition.size() <= 200 &&
+      data.manufacturer is string && data.manufacturer.size() >= 2 && data.manufacturer.size() <= 120 &&
+      data.packSize is string && data.packSize.size() >= 1 && data.packSize.size() <= 60 &&
+      data.category in [
+        'Fever & Pain Relief',
+        'Cold & Cough',
+        'Allergy Care',
+        'Digestive Health',
+        'Acidity & Stomach Care',
+        'Diabetes & Cardiac Care',
+        'Antibiotics & Infection',
+        'Skin Care',
+        'Eye & Ear Care',
+        'Vitamins & Supplements',
+        'First-Aid Products',
+        'Personal Care',
+        'Medical Devices & Health Monitoring'
+      ] &&
+      (!('productType' in data) || (data.productType is string && data.productType.size() <= 60)) &&
+      (!('strength' in data) || (data.strength is string && data.strength.size() <= 80)) &&
+      (!('usedFor' in data) || (data.usedFor is string && data.usedFor.size() <= 400)) &&
+      data.description is string && data.description.size() <= 500 &&
+      data.usageNote is string && data.usageNote.size() <= 400 &&
+      (!('warnings' in data) || (data.warnings is string && data.warnings.size() <= 400)) &&
+      data.imageUrl is string && data.imageUrl.size() <= 260000 &&
+      (!('imageSource' in data) || (data.imageSource is string && data.imageSource.size() <= 160)) &&
+      data.mrp is number && data.mrp > 0 && data.mrp <= 500000 &&
+      data.sellingPrice is number && data.sellingPrice > 0 && data.sellingPrice <= data.mrp &&
+      data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 100000 &&
+      data.inStock is bool &&
+      data.prescriptionRequired is bool &&
       data.isActive is bool &&
-      data.subServices is list && data.subServices.size() >= 1 && data.subServices.size() <= 20 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidRxFieldText(val, maxLen) {
+      return val is string &&
+        val.size() >= 1 &&
+        val.size() <= maxLen &&
+        !val.matches('.*\\[CHECK:.*');
+    }
+
+    function isValidRxVerification(rx) {
+      return rx is map &&
+        rx.keys().hasAll([
+          'medicineName', 'strength', 'dosage', 'frequency', 'duration',
+          'checkedMedicineName', 'checkedStrength', 'checkedDosage',
+          'checkedFrequency', 'checkedDuration', 'ocrDraftText',
+          'ocrFlaggedWordsCount', 'reviewedAgainstOriginal',
+          'pharmacistOrPrescriberCheckStatus', 'verifiedAtIso'
+        ]) &&
+        rx.keys().hasOnly([
+          'medicineName', 'strength', 'dosage', 'frequency', 'duration',
+          'checkedMedicineName', 'checkedStrength', 'checkedDosage',
+          'checkedFrequency', 'checkedDuration', 'ocrDraftText',
+          'ocrFlaggedWordsCount', 'reviewedAgainstOriginal',
+          'pharmacistOrPrescriberCheckStatus', 'verifiedAtIso'
+        ]) &&
+        isValidRxFieldText(rx.medicineName, 150) &&
+        isValidRxFieldText(rx.strength, 120) &&
+        isValidRxFieldText(rx.dosage, 120) &&
+        isValidRxFieldText(rx.frequency, 120) &&
+        isValidRxFieldText(rx.duration, 120) &&
+        rx.checkedMedicineName == true &&
+        rx.checkedStrength == true &&
+        rx.checkedDosage == true &&
+        rx.checkedFrequency == true &&
+        rx.checkedDuration == true &&
+        rx.ocrDraftText is string && rx.ocrDraftText.size() <= 4000 &&
+        rx.ocrFlaggedWordsCount is number && rx.ocrFlaggedWordsCount >= 0 && rx.ocrFlaggedWordsCount <= 500 &&
+        rx.reviewedAgainstOriginal == true &&
+        rx.pharmacistOrPrescriberCheckStatus in ['not_required', 'pending_review', 'approved', 'rejected'] &&
+        rx.verifiedAtIso is string && rx.verifiedAtIso.size() >= 8 && rx.verifiedAtIso.size() <= 40;
+    }
+
+    function isValidMedicineOrder(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'customerName', 'customerEmail', 'customerPhone',
+        'addressLabel', 'addressLine', 'city', 'district', 'state', 'pincode', 'landmark',
+        'items', 'pharmacyId', 'pharmacyName', 'pharmacyLicenseNo',
+        'prescriptionRequired', 'prescriptionImageUrl', 'prescriptionDoctorNote',
+        'pharmacistReviewStatus', 'pharmacistName', 'pharmacistLicenseNo', 'pharmacistReviewNote',
+        'deliveryTier', 'deliveryChargeINR', 'mrpTotalINR', 'subtotalINR', 'discountAmount',
+        'promoCode', 'plusDeliveryWaived', 'finalAmountINR', 'estimatedDeliveryLabel',
+        'status', 'paymentStatus', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'customerName', 'customerEmail', 'customerPhone',
+        'addressLabel', 'addressLine', 'city', 'district', 'state', 'pincode', 'landmark',
+        'items', 'pharmacyId', 'pharmacyName', 'pharmacyLicenseNo',
+        'prescriptionRequired', 'prescriptionImageUrl', 'prescriptionDoctorNote', 'rxVerification',
+        'pharmacistReviewStatus', 'pharmacistName', 'pharmacistLicenseNo', 'pharmacistReviewNote',
+        'deliveryTier', 'deliveryChargeINR', 'mrpTotalINR', 'subtotalINR', 'discountAmount',
+        'promoCode', 'plusDeliveryWaived', 'finalAmountINR', 'estimatedDeliveryLabel',
+        'status', 'paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber',
+        'refundStatus', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+      data.customerEmail is string && data.customerEmail.size() <= 120 &&
+      data.customerPhone is string && data.customerPhone.size() <= 24 &&
+      data.addressLine is string && data.addressLine.size() >= 4 && data.addressLine.size() <= 240 &&
+      data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+      data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
+      data.state is string && data.state.size() >= 2 && data.state.size() <= 80 &&
+      data.pincode is string && data.pincode.matches('^[1-9][0-9]{5}$') &&
+      data.items is list && data.items.size() >= 1 && data.items.size() <= 40 &&
+      data.pharmacyId is string && data.pharmacyId.size() <= 64 &&
+      data.pharmacyName is string && data.pharmacyName.size() <= 140 &&
+      data.pharmacyLicenseNo is string && data.pharmacyLicenseNo.size() <= 64 &&
+      data.prescriptionRequired is bool &&
+      data.prescriptionImageUrl is string && data.prescriptionImageUrl.size() <= 360000 &&
+      data.prescriptionDoctorNote is string && data.prescriptionDoctorNote.size() <= 300 &&
+      (!('rxVerification' in data) || isValidRxVerification(data.rxVerification)) &&
+      data.pharmacistReviewStatus in ['not_required', 'pending_review', 'approved', 'rejected'] &&
+      data.pharmacistName is string && data.pharmacistName.size() <= 80 &&
+      data.pharmacistLicenseNo is string && data.pharmacistLicenseNo.size() <= 64 &&
+      data.pharmacistReviewNote is string && data.pharmacistReviewNote.size() <= 300 &&
+      data.deliveryTier in ['economy', 'standard', 'express'] &&
+      data.deliveryChargeINR is number && data.deliveryChargeINR >= 0 && data.deliveryChargeINR <= 5000 &&
+      data.mrpTotalINR is number && data.mrpTotalINR >= 0 && data.mrpTotalINR <= 500000 &&
+      data.subtotalINR is number && data.subtotalINR >= 0 && data.subtotalINR <= data.mrpTotalINR + 1 &&
+      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000 &&
+      data.finalAmountINR is number && data.finalAmountINR >= 0 && data.finalAmountINR <= 500000 &&
+      data.status in [
+        'order_received',
+        'pharmacy_reviewing',
+        'approved_and_packed',
+        'out_for_delivery',
+        'delivered',
+        'cancelled',
+        'rejected'
+      ] &&
+      data.paymentStatus in ['pending', 'paid', 'successful', 'failed', 'refunded'] &&
+      (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 32)) &&
+      (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 80)) &&
+      (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 64)) &&
+      (!('refundStatus' in data) || data.refundStatus in ['none', 'refunded']) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAmbulanceService(data) {
+      return data.keys().hasAll([
+        'id', 'name', 'district', 'city', 'address', 'phone',
+        'serviceType', 'is24x7', 'verified', 'verificationSource', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'name', 'district', 'city', 'address', 'phone',
+        'alternatePhone', 'serviceType', 'is24x7', 'verified',
+        'verificationSource', 'notes', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+      data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
+      data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+      data.address is string && data.address.size() <= 240 &&
+      data.phone is string && data.phone.size() >= 3 && data.phone.size() <= 32 &&
+      (!('alternatePhone' in data) || (data.alternatePhone is string && data.alternatePhone.size() <= 32)) &&
+      data.serviceType in [
+        '108 Emergency',
+        'Hospital Casualty',
+        'ALS Cardiac Ambulance',
+        'BLS Ambulance',
+        'Private ICU Ambulance'
+      ] &&
+      data.is24x7 is bool &&
+      data.verified is bool &&
+      data.verificationSource is string && data.verificationSource.size() <= 160 &&
+      (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
       data.updatedAt is timestamp;
     }
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
         'uid', 'fullName', 'email', 'phone', 'savedAddresses',
-        'favouriteServiceIds', 'theme', 'language',
+        'theme', 'language',
         'notificationsEnabled', 'bookingUpdatesEnabled',
         'promoNotificationsEnabled', 'soundEffectsEnabled',
         'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
         'uid', 'fullName', 'email', 'phone', 'photoUrl', 'savedAddresses',
-        'familyMembers', 'favouriteServiceIds', 'theme', 'language',
+        'familyMembers', 'favouriteMedicineIds', 'favouriteServiceIds', 'theme', 'language',
         'notificationsEnabled', 'bookingUpdatesEnabled',
         'promoNotificationsEnabled', 'soundEffectsEnabled',
         'createdAt', 'updatedAt'
@@ -108,8 +283,8 @@ service cloud.firestore {
       (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
       data.savedAddresses is list && data.savedAddresses.size() <= 10 &&
       (!('familyMembers' in data) || (data.familyMembers is list && data.familyMembers.size() <= 10)) &&
-      data.favouriteServiceIds is list && data.favouriteServiceIds.size() <= 30 &&
-      (data.favouriteServiceIds.size() == 0 || data.favouriteServiceIds[0] is string) &&
+      (!('favouriteMedicineIds' in data) || (data.favouriteMedicineIds is list && data.favouriteMedicineIds.size() <= 50)) &&
+      (!('favouriteServiceIds' in data) || (data.favouriteServiceIds is list && data.favouriteServiceIds.size() <= 30)) &&
       data.theme in ['light', 'dark', 'aurora'] &&
       data.language is string && data.language.size() >= 2 && data.language.size() <= 32 &&
       data.notificationsEnabled is bool &&
@@ -118,74 +293,6 @@ service cloud.firestore {
       data.soundEffectsEnabled is bool &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
-    }
-
-    function isValidBooking(data) {
-      return data.keys().hasAll([
-        'id', 'userId', 'customerName', 'customerEmail', 'customerPhone',
-        'serviceId', 'serviceName', 'subServiceName', 'applianceOrCleaningType',
-        'problemDescription', 'photoUrls', 'addressLabel', 'addressLine',
-        'city', 'district', 'state', 'landmark', 'pincode', 'preferredDate', 'timeSlot',
-        'minimumPrice', 'additionalCharges', 'discountAmount', 'promoCode',
-        'estimatedTotal', 'status', 'technicianName', 'technicianPhone',
-        'paymentStatus', 'rating', 'reviewText', 'createdAt', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'id', 'userId', 'customerName', 'customerEmail', 'customerPhone',
-        'serviceId', 'serviceName', 'subServiceName', 'applianceOrCleaningType',
-        'applianceBrand', 'problemDescription', 'photoUrls', 'addressLabel', 'addressLine',
-        'city', 'district', 'state', 'landmark', 'pincode', 'preferredDate', 'timeSlot',
-        'minimumPrice', 'additionalCharges', 'discountAmount', 'promoCode',
-        'estimatedTotal', 'estimateApproved', 'estimatorBreakdown', 'extraWorkQuote',
-        'status', 'assignedTechnicianId', 'assignedTechnicianEmail',
-        'technicianName', 'technicianPhone',
-        'technicianPhotoUrl', 'technicianLat', 'technicianLng',
-        'locationSharingActive', 'locationUpdatedAt', 'customerLat', 'customerLng',
-        'paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber',
-        'invoiceNumber', 'partsReplaced', 'warrantyInfo', 'warrantyCertificateId', 'applianceId',
-        'memberDiscountAmount', 'rating', 'reviewText', 'createdAt', 'updatedAt'
-      ]) &&
-      isValidId(data.id) &&
-      isValidId(data.userId) &&
-      isValidId(data.serviceId) &&
-      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
-      data.customerEmail is string && data.customerEmail.size() <= 120 &&
-      data.customerPhone is string && data.customerPhone.size() <= 24 &&
-      data.serviceName is string && data.serviceName.size() <= 80 &&
-      data.subServiceName is string && data.subServiceName.size() <= 100 &&
-      data.problemDescription is string && data.problemDescription.size() <= 800 &&
-      data.photoUrls is list && data.photoUrls.size() <= 4 &&
-      data.addressLine is string && data.addressLine.size() >= 4 && data.addressLine.size() <= 240 &&
-      data.pincode is string && data.pincode.matches('^[1-9][0-9]{5}$') &&
-      data.minimumPrice is number && data.minimumPrice >= 0 && data.minimumPrice <= 500000 &&
-      data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 500000 &&
-      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000 &&
-      data.estimatedTotal is number && data.estimatedTotal >= 0 && data.estimatedTotal <= 500000 &&
-      data.status in ['received', 'assigned', 'on_the_way', 'arrived', 'started', 'completed', 'cancelled'] &&
-      data.paymentStatus in ['pending', 'paid', 'successful', 'failed', 'refunded'] &&
-      data.rating is number && data.rating >= 0 && data.rating <= 5 &&
-      data.createdAt is timestamp &&
-      data.updatedAt is timestamp;
-    }
-
-    function isValidReview(data) {
-      return data.keys().hasAll([
-        'id', 'bookingId', 'userId', 'customerName', 'serviceId',
-        'serviceName', 'rating', 'comment', 'createdAt'
-      ]) &&
-      data.keys().hasOnly([
-        'id', 'bookingId', 'userId', 'customerName', 'serviceId',
-        'serviceName', 'rating', 'comment', 'createdAt'
-      ]) &&
-      isValidId(data.id) &&
-      isValidId(data.bookingId) &&
-      isValidId(data.userId) &&
-      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
-      isValidId(data.serviceId) &&
-      data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 80 &&
-      data.rating is number && data.rating >= 1 && data.rating <= 5 &&
-      data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 500 &&
-      data.createdAt is timestamp;
     }
 
     function isValidOffer(data) {
@@ -246,69 +353,6 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
-    function isValidAreaRequest(data) {
-      return data.keys().hasAll([
-        'id', 'userId', 'pincode', 'state', 'district', 'city',
-        'customerName', 'customerEmail', 'customerPhone',
-        'requestedServiceId', 'requestedServiceName', 'notes', 'status', 'createdAt'
-      ]) &&
-      data.keys().hasOnly([
-        'id', 'userId', 'pincode', 'state', 'district', 'city',
-        'customerName', 'customerEmail', 'customerPhone',
-        'requestedServiceId', 'requestedServiceName', 'notes', 'status', 'createdAt'
-      ]) &&
-      isValidId(data.id) &&
-      isValidId(data.userId) &&
-      data.pincode is string && data.pincode.matches('^[1-9][0-9]{5}$') &&
-      data.state is string && data.state.size() <= 80 &&
-      data.district is string && data.district.size() <= 80 &&
-      data.city is string && data.city.size() <= 80 &&
-      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
-      data.customerEmail is string && data.customerEmail.size() <= 120 &&
-      data.customerPhone is string && data.customerPhone.size() <= 24 &&
-      data.requestedServiceId is string && data.requestedServiceId.size() <= 64 &&
-      data.requestedServiceName is string && data.requestedServiceName.size() <= 80 &&
-      data.notes is string && data.notes.size() <= 300 &&
-      data.status in ['waiting', 'notified', 'launched'] &&
-      data.createdAt is timestamp;
-    }
-
-    function isValidAppliance(data) {
-      return data.keys().hasAll([
-        'id', 'userId', 'name', 'category', 'brand', 'modelNumber',
-        'purchaseDate', 'installationDate', 'lastServiceDate', 'nextServiceDate',
-        'customReminderDate', 'warrantyExpiryDate', 'warrantyDocUrl',
-        'imageUrl', 'notes', 'remindersEnabled', 'createdAt', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'id', 'userId', 'name', 'category', 'brand', 'modelNumber',
-        'serialNumber', 'photoUrl',
-        'purchaseDate', 'installationDate', 'lastServiceDate', 'nextServiceDate',
-        'customReminderDate', 'warrantyExpiryDate', 'warrantyDocUrl',
-        'imageUrl', 'notes', 'remindersEnabled', 'createdAt', 'updatedAt'
-      ]) &&
-      isValidId(data.id) &&
-      isValidId(data.userId) &&
-      data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
-      data.category is string && data.category.size() >= 2 && data.category.size() <= 40 &&
-      data.brand is string && data.brand.size() <= 60 &&
-      data.modelNumber is string && data.modelNumber.size() <= 80 &&
-      (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 80)) &&
-      (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 260000)) &&
-      data.purchaseDate is string && data.purchaseDate.size() <= 20 &&
-      data.installationDate is string && data.installationDate.size() <= 20 &&
-      data.lastServiceDate is string && data.lastServiceDate.size() <= 20 &&
-      data.nextServiceDate is string && data.nextServiceDate.size() <= 20 &&
-      data.customReminderDate is string && data.customReminderDate.size() <= 20 &&
-      data.warrantyExpiryDate is string && data.warrantyExpiryDate.size() <= 20 &&
-      data.warrantyDocUrl is string && data.warrantyDocUrl.size() <= 260000 &&
-      data.imageUrl is string && data.imageUrl.size() <= 300 &&
-      data.notes is string && data.notes.size() <= 400 &&
-      data.remindersEnabled is bool &&
-      data.createdAt is timestamp &&
-      data.updatedAt is timestamp;
-    }
-
     function isValidPaymentTransaction(data) {
       return data.keys().hasAll([
         'id', 'userId', 'bookingId', 'purpose', 'membershipPlanId', 'method',
@@ -327,16 +371,16 @@ service cloud.firestore {
       isValidId(data.id) &&
       isValidId(data.userId) &&
       data.bookingId is string && data.bookingId.size() <= 64 &&
-      data.purpose in ['booking', 'membership', 'doctor_appointment'] &&
+      data.purpose in ['medicine_order', 'booking', 'membership', 'doctor_appointment'] &&
       data.membershipPlanId is string && data.membershipPlanId.size() <= 40 &&
-      data.method in ['upi', 'gpay', 'phonepe', 'paytm', 'debit_card', 'credit_card', 'net_banking', 'wallet', 'cash', 'pay_at_hospital'] &&
+      data.method in ['upi', 'upi_qr', 'gpay', 'phonepe', 'paytm', 'debit_card', 'credit_card', 'net_banking', 'wallet', 'cash', 'pay_at_hospital'] &&
       data.serviceCharge is number && data.serviceCharge >= 0 && data.serviceCharge <= 500000 &&
       data.additionalCharges is number && data.additionalCharges >= 0 && data.additionalCharges <= 500000 &&
       data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 500000 &&
       data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 500000 &&
       data.currency == 'INR' &&
       data.status in ['pending', 'successful', 'failed', 'refunded'] &&
-      data.gateway in ['razorpay', 'cash_after_service', 'pay_at_hospital'] &&
+      data.gateway in ['razorpay', 'cash_on_delivery', 'cash_after_service', 'pay_at_hospital'] &&
       data.gatewayOrderId is string && data.gatewayOrderId.size() <= 100 &&
       data.gatewayPaymentId is string && data.gatewayPaymentId.size() <= 100 &&
       data.receiptNumber is string && data.receiptNumber.size() <= 64 &&
@@ -377,94 +421,26 @@ service cloud.firestore {
 
     function isValidAppConfig(data) {
       return data.keys().hasAll([
-        'id', 'membershipPlans', 'enabledPaymentMethods',
-        'cashAfterServiceEnabled', 'reminderIntervalsDays', 'updatedAt'
+        'id', 'membershipPlans', 'enabledPaymentMethods', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
         'id', 'membershipPlans', 'enabledPaymentMethods',
-        'cashAfterServiceEnabled', 'reminderIntervalsDays', 'pricingRules',
+        'cashOnDeliveryEnabled', 'cashAfterServiceEnabled',
+        'freeDeliveryThresholdINR', 'deliveryFees',
+        'reminderIntervalsDays', 'pricingRules',
         'healthCheckupPackages', 'updatedAt'
       ]) &&
       isValidId(data.id) &&
       data.membershipPlans is list && data.membershipPlans.size() >= 1 && data.membershipPlans.size() <= 10 &&
       data.enabledPaymentMethods is list && data.enabledPaymentMethods.size() <= 12 &&
-      data.cashAfterServiceEnabled is bool &&
-      data.reminderIntervalsDays is map &&
+      (!('cashOnDeliveryEnabled' in data) || data.cashOnDeliveryEnabled is bool) &&
+      (!('cashAfterServiceEnabled' in data) || data.cashAfterServiceEnabled is bool) &&
+      (!('freeDeliveryThresholdINR' in data) || (data.freeDeliveryThresholdINR is number && data.freeDeliveryThresholdINR >= 0 && data.freeDeliveryThresholdINR <= 50000)) &&
+      (!('deliveryFees' in data) || data.deliveryFees is map) &&
+      (!('reminderIntervalsDays' in data) || data.reminderIntervalsDays is map) &&
       (!('pricingRules' in data) || (data.pricingRules is list && data.pricingRules.size() <= 25)) &&
       (!('healthCheckupPackages' in data) || (data.healthCheckupPackages is list && data.healthCheckupPackages.size() <= 20)) &&
       data.updatedAt is timestamp;
-    }
-
-    function isValidTechnician(data) {
-      return data.keys().hasAll([
-        'id', 'email', 'fullName', 'phone', 'photoUrl', 'specialisation',
-        'serviceIds', 'yearsExperience', 'verifiedByAdmin', 'qualifications',
-        'rating', 'completedCount', 'serviceAreaPincodes', 'availabilityStatus', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'id', 'email', 'fullName', 'phone', 'photoUrl', 'specialisation',
-        'serviceIds', 'yearsExperience', 'verifiedByAdmin', 'qualifications',
-        'rating', 'completedCount', 'serviceAreaPincodes',
-        'state', 'district', 'city', 'pincode', 'address', 'lat', 'lng',
-        'baseChargeINR', 'workingHours', 'availableSlots', 'allowsMemberDiscount', 'addedByUid',
-        'availabilityStatus', 'updatedAt'
-      ]) &&
-      isValidId(data.id) &&
-      data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
-      data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
-      data.phone is string && data.phone.size() <= 24 &&
-      data.photoUrl is string && data.photoUrl.size() <= 260000 &&
-      data.specialisation is string && data.specialisation.size() <= 120 &&
-      data.serviceIds is list && data.serviceIds.size() <= 20 &&
-      (data.serviceIds.size() == 0 || data.serviceIds[0] is string) &&
-      data.yearsExperience is number && data.yearsExperience >= 0 && data.yearsExperience <= 60 &&
-      data.verifiedByAdmin is bool &&
-      data.qualifications is string && data.qualifications.size() <= 200 &&
-      data.rating is number && data.rating >= 0 && data.rating <= 5 &&
-      data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 100000 &&
-      data.serviceAreaPincodes is list && data.serviceAreaPincodes.size() <= 100 &&
-      (data.serviceAreaPincodes.size() == 0 || data.serviceAreaPincodes[0] is string) &&
-      (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
-      (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
-      (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
-      (!('pincode' in data) || (data.pincode is string && data.pincode.size() <= 10)) &&
-      (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
-      (!('lat' in data) || data.lat == null || data.lat is number) &&
-      (!('lng' in data) || data.lng == null || data.lng is number) &&
-      (!('baseChargeINR' in data) || (data.baseChargeINR is number && data.baseChargeINR >= 0 && data.baseChargeINR <= 100000)) &&
-      (!('workingHours' in data) || (data.workingHours is string && data.workingHours.size() <= 80)) &&
-      (!('availableSlots' in data) || (data.availableSlots is list && data.availableSlots.size() <= 12)) &&
-      (!('allowsMemberDiscount' in data) || data.allowsMemberDiscount is bool) &&
-      (!('addedByUid' in data) || (data.addedByUid is string && data.addedByUid.size() <= 128)) &&
-      data.availabilityStatus in ['available', 'on_job', 'offline'] &&
-      data.updatedAt is timestamp;
-    }
-
-    function isValidWarrantyCertificate(data) {
-      return data.keys().hasAll([
-        'id', 'certificateNumber', 'bookingId', 'userId', 'customerName',
-        'applianceDetails', 'servicePerformed', 'partsReplaced', 'technicianName',
-        'startDate', 'expiryDate', 'terms', 'issuedByEmail', 'createdAt'
-      ]) &&
-      data.keys().hasOnly([
-        'id', 'certificateNumber', 'bookingId', 'userId', 'customerName',
-        'applianceDetails', 'servicePerformed', 'partsReplaced', 'technicianName',
-        'startDate', 'expiryDate', 'terms', 'issuedByEmail', 'createdAt'
-      ]) &&
-      isValidId(data.id) &&
-      data.certificateNumber is string && data.certificateNumber.size() >= 4 && data.certificateNumber.size() <= 64 &&
-      isValidId(data.bookingId) &&
-      isValidId(data.userId) &&
-      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
-      data.applianceDetails is string && data.applianceDetails.size() <= 160 &&
-      data.servicePerformed is string && data.servicePerformed.size() <= 160 &&
-      data.partsReplaced is string && data.partsReplaced.size() <= 500 &&
-      data.technicianName is string && data.technicianName.size() <= 80 &&
-      data.startDate is string && data.startDate.size() <= 20 &&
-      data.expiryDate is string && data.expiryDate.size() <= 20 &&
-      data.terms is string && data.terms.size() <= 600 &&
-      data.issuedByEmail is string && data.issuedByEmail.size() <= 120 &&
-      data.createdAt is timestamp;
     }
 
     function isValidDoctorAppointment(data) {
@@ -477,12 +453,13 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'id', 'userId', 'patientName', 'patientEmail', 'patientPhone', 'patientRelation', 'patientConcernNote',
+        'id', 'userId', 'patientName', 'patientEmail', 'patientPhone', 'patientRelation',
+        'familyMemberId', 'familyMemberRelation', 'patientConcernNote',
         'doctorId', 'doctorName', 'doctorQualifications', 'doctorRegistrationNo',
         'credentialsVerified', 'speciality', 'consultationMode', 'hospitalId', 'hospitalName',
         'hospitalPhone', 'hospitalAddress', 'district', 'location',
         'appointmentDate', 'appointmentTime', 'consultationFeeINR',
-        'originalFeeINR', 'memberDiscountAmount', 'priorityApplied',
+        'originalFeeINR', 'memberDiscountAmount', 'memberDiscountINR', 'plusDiscountApplied', 'priorityApplied',
         'paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber', 'refundStatus',
         'status', 'createdAt', 'updatedAt'
       ]) &&
@@ -492,6 +469,8 @@ service cloud.firestore {
       data.patientEmail is string && data.patientEmail.size() <= 120 &&
       data.patientPhone is string && data.patientPhone.size() >= 6 && data.patientPhone.size() <= 24 &&
       (!('patientRelation' in data) || (data.patientRelation is string && data.patientRelation.size() <= 40)) &&
+      (!('familyMemberId' in data) || (data.familyMemberId is string && data.familyMemberId.size() <= 64)) &&
+      (!('familyMemberRelation' in data) || (data.familyMemberRelation is string && data.familyMemberRelation.size() <= 40)) &&
       data.patientConcernNote is string && data.patientConcernNote.size() <= 300 &&
       isValidId(data.doctorId) &&
       data.doctorName is string && data.doctorName.size() >= 2 && data.doctorName.size() <= 80 &&
@@ -516,6 +495,8 @@ service cloud.firestore {
       data.consultationFeeINR is number && data.consultationFeeINR >= 0 && data.consultationFeeINR <= 25000 &&
       (!('originalFeeINR' in data) || (data.originalFeeINR is number && data.originalFeeINR >= 0 && data.originalFeeINR <= 25000)) &&
       (!('memberDiscountAmount' in data) || (data.memberDiscountAmount is number && data.memberDiscountAmount >= 0 && data.memberDiscountAmount <= 25000)) &&
+      (!('memberDiscountINR' in data) || (data.memberDiscountINR is number && data.memberDiscountINR >= 0 && data.memberDiscountINR <= 25000)) &&
+      (!('plusDiscountApplied' in data) || data.plusDiscountApplied is bool) &&
       (!('priorityApplied' in data) || data.priorityApplied is bool) &&
       (!('paymentStatus' in data) || data.paymentStatus in ['pending', 'paid', 'successful', 'failed', 'refunded']) &&
       (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 32)) &&
@@ -536,8 +517,10 @@ service cloud.firestore {
       data.keys().hasOnly([
         'id', 'name', 'district', 'city', 'address', 'pincode', 'phone', 'emergencyPhone',
         'websiteUrl', 'email', 'googleMapsUrl', 'departments', 'ownershipType',
+        'primaryCategory', 'categories',
         'imageUrl', 'photoVerified', 'photoSource', 'accreditation', 'visitingHours',
-        'detailsVerified', 'sourceDataset', 'addedByUid', 'addedByName', 'createdAt', 'updatedAt'
+        'detailsVerified', 'verificationSource', 'verificationDate', 'registrationNumber',
+        'sourceDataset', 'addedByUid', 'addedByName', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.id) &&
       isValidId(data.addedByUid) &&
@@ -559,12 +542,17 @@ service cloud.firestore {
       data.departments is list && data.departments.size() <= 15 &&
       (data.departments.size() == 0 || data.departments[0] is string) &&
       data.ownershipType in ['Public / Government', 'Private', 'Not Verified'] &&
+      (!('primaryCategory' in data) || (data.primaryCategory is string && data.primaryCategory.size() <= 60)) &&
+      (!('categories' in data) || (data.categories is list && data.categories.size() <= 12)) &&
       (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 320)) &&
       data.photoVerified is bool &&
       (!('photoSource' in data) || (data.photoSource is string && data.photoSource.size() <= 120)) &&
       data.accreditation is string && data.accreditation.size() <= 160 &&
       data.visitingHours is string && data.visitingHours.size() <= 120 &&
       data.detailsVerified is bool &&
+      (!('verificationSource' in data) || (data.verificationSource is string && data.verificationSource.size() <= 160)) &&
+      (!('verificationDate' in data) || (data.verificationDate is string && data.verificationDate.size() <= 32)) &&
+      (!('registrationNumber' in data) || (data.registrationNumber is string && data.registrationNumber.size() <= 64)) &&
       data.sourceDataset is string && data.sourceDataset.size() <= 100 &&
       (!('addedByName' in data) || (data.addedByName is string && data.addedByName.size() <= 80)) &&
       data.createdAt is timestamp &&
@@ -577,11 +565,92 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    match /services/{serviceId} {
+    match /pharmacies/{pharmacyId} {
+      allow get: if isValidId(pharmacyId);
+      allow list: if true;
+      allow create: if isValidId(pharmacyId) && isAdmin() && isValidPharmacy(incoming()) &&
+        incoming().id == pharmacyId && incoming().updatedAt == request.time;
+      allow update: if isValidId(pharmacyId) && isAdmin() && isValidPharmacy(incoming()) &&
+        incoming().id == existing().id && incoming().updatedAt == request.time;
+      allow delete: if isValidId(pharmacyId) && isAdmin();
+    }
+
+    match /medicines/{medicineId} {
+      allow get: if isValidId(medicineId);
+      allow list: if true;
+      allow create: if isValidId(medicineId) && isAdmin() && isValidMedicine(incoming()) &&
+        incoming().id == medicineId && incoming().updatedAt == request.time;
+      allow update: if isValidId(medicineId) && isAdmin() && isValidMedicine(incoming()) &&
+        incoming().id == existing().id && incoming().updatedAt == request.time;
+      allow delete: if isValidId(medicineId) && isAdmin();
+    }
+
+    match /medicineOrders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(orderId) && isVerifiedUser() &&
+        isValidMedicineOrder(incoming()) &&
+        incoming().id == orderId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status in ['order_received', 'pharmacy_reviewing'] &&
+        incoming().paymentStatus == 'pending' &&
+        (!('refundStatus' in incoming()) || incoming().refundStatus == 'none') &&
+        (
+          (incoming().prescriptionRequired == true && incoming().pharmacistReviewStatus == 'pending_review' && incoming().prescriptionImageUrl.size() >= 10 && 'rxVerification' in incoming()) ||
+          (incoming().prescriptionRequired == false && incoming().pharmacistReviewStatus == 'not_required')
+        ) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) && isAdmin() &&
+        isValidMedicineOrder(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        !(
+          incoming().prescriptionRequired == true &&
+          incoming().status in ['approved_and_packed', 'out_for_delivery', 'delivered'] &&
+          incoming().pharmacistReviewStatus != 'approved'
+        );
+      allow update: if isValidId(orderId) && isVerifiedUser() &&
+        isValidMedicineOrder(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().userId == request.auth.uid &&
+        (
+          (
+            existing().status in ['order_received', 'pharmacy_reviewing'] &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            !(existing().paymentStatus in ['paid', 'successful']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber', 'updatedAt']) &&
+            incoming().transactionId.size() >= 4 &&
+            exists(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)) &&
+            get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.userId == request.auth.uid &&
+            get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.purpose == 'medicine_order' &&
+            (
+              incoming().paymentStatus == 'pending' ||
+              (
+                incoming().paymentStatus in ['successful', 'paid'] &&
+                get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.status == 'successful'
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /ambulanceServices/{serviceId} {
       allow get: if isValidId(serviceId);
       allow list: if true;
-      allow create: if isValidId(serviceId) && isAdmin() && isValidService(incoming()) && incoming().id == serviceId && incoming().updatedAt == request.time;
-      allow update: if isValidId(serviceId) && isAdmin() && isValidService(incoming()) && incoming().id == existing().id && incoming().updatedAt == request.time;
+      allow create: if isValidId(serviceId) && isAdmin() && isValidAmbulanceService(incoming()) &&
+        incoming().id == serviceId && incoming().updatedAt == request.time;
+      allow update: if isValidId(serviceId) && isAdmin() && isValidAmbulanceService(incoming()) &&
+        incoming().id == existing().id && incoming().updatedAt == request.time;
       allow delete: if isValidId(serviceId) && isAdmin();
     }
 
@@ -591,17 +660,6 @@ service cloud.firestore {
       allow create: if isValidId(offerId) && isAdmin() && isValidOffer(incoming()) && incoming().id == offerId;
       allow update: if isValidId(offerId) && isAdmin() && isValidOffer(incoming()) && incoming().id == existing().id;
       allow delete: if isValidId(offerId) && isAdmin();
-    }
-
-    match /reviews/{reviewId} {
-      allow get: if isValidId(reviewId);
-      allow list: if true;
-      allow create: if isValidId(reviewId) && isVerifiedUser() && isValidReview(incoming()) &&
-        incoming().id == reviewId &&
-        incoming().userId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        exists(/databases/$(database)/documents/bookings/$(incoming().bookingId));
-      allow update, delete: if isValidId(reviewId) && isAdmin();
     }
 
     match /users/{userId} {
@@ -620,109 +678,13 @@ service cloud.firestore {
           isOwner(userId) &&
           incoming().email == request.auth.token.email &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'fullName', 'email', 'phone', 'photoUrl', 'savedAddresses', 'familyMembers', 'favouriteServiceIds',
+            'fullName', 'email', 'phone', 'photoUrl', 'savedAddresses', 'familyMembers',
+            'favouriteMedicineIds', 'favouriteServiceIds',
             'theme', 'language', 'notificationsEnabled', 'bookingUpdatesEnabled',
             'promoNotificationsEnabled', 'soundEffectsEnabled', 'updatedAt'
           ])
         ));
       allow delete: if isValidId(userId) && isAdmin();
-    }
-
-    match /bookings/{bookingId} {
-      allow get: if isValidId(bookingId) && isSignedIn() && (
-        existing().userId == request.auth.uid ||
-        isAdmin() ||
-        (isVerifiedUser() && existing().assignedTechnicianEmail == request.auth.token.email)
-      );
-      allow list: if isSignedIn() && (
-        resource.data.userId == request.auth.uid ||
-        isAdmin() ||
-        (isVerifiedUser() && resource.data.assignedTechnicianEmail == request.auth.token.email)
-      );
-      allow create: if isValidId(bookingId) && isVerifiedUser() &&
-        isValidBooking(incoming()) &&
-        incoming().id == bookingId &&
-        incoming().userId == request.auth.uid &&
-        incoming().status == 'received' &&
-        incoming().additionalCharges == 0 &&
-        incoming().paymentStatus == 'pending' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (isCoreServiceId(incoming().serviceId) || exists(/databases/$(database)/documents/services/$(incoming().serviceId)));
-      allow update: if isValidId(bookingId) && isAdmin() &&
-        isValidBooking(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().serviceId == existing().serviceId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(bookingId) && isVerifiedUser() &&
-        isValidBooking(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().serviceId == existing().serviceId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        existing().assignedTechnicianEmail == request.auth.token.email &&
-        incoming().assignedTechnicianEmail == existing().assignedTechnicianEmail &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'technicianLat', 'technicianLng', 'locationSharingActive',
-          'locationUpdatedAt', 'partsReplaced', 'extraWorkQuote', 'updatedAt'
-        ]);
-      allow update: if isValidId(bookingId) && isVerifiedUser() &&
-        isValidBooking(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().serviceId == existing().serviceId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        existing().userId == request.auth.uid &&
-        (
-          (
-            existing().status in ['received', 'assigned', 'on_the_way'] &&
-            incoming().status == 'cancelled' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'locationSharingActive', 'updatedAt'])
-          ) ||
-          (
-            existing().status == 'completed' &&
-            incoming().status == 'completed' &&
-            incoming().rating >= 1 && incoming().rating <= 5 &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'reviewText', 'updatedAt'])
-          ) ||
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly(['customerLat', 'customerLng', 'applianceId', 'updatedAt'])
-          ) ||
-          (
-            incoming().customerEmail == request.auth.token.email &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['customerEmail', 'updatedAt'])
-          ) ||
-          (
-            'extraWorkQuote' in existing() &&
-            existing().extraWorkQuote.status == 'pending' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['extraWorkQuote', 'additionalCharges', 'estimatedTotal', 'updatedAt']) &&
-            incoming().extraWorkQuote.status in ['approved', 'rejected']
-          )
-        );
-      allow update: if isValidId(bookingId) && isVerifiedUser() &&
-        isValidBooking(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().serviceId == existing().serviceId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        existing().userId == request.auth.uid &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber', 'updatedAt']) &&
-        incoming().transactionId.size() >= 4 &&
-        exists(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)) &&
-        get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.userId == request.auth.uid &&
-        (
-          incoming().paymentStatus == 'pending' ||
-          (
-            incoming().paymentStatus in ['successful', 'paid'] &&
-            get(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.status == 'successful'
-          )
-        );
-      allow delete: if isValidId(bookingId) && isAdmin();
     }
 
     match /supportTickets/{ticketId} {
@@ -750,42 +712,6 @@ service cloud.firestore {
       allow delete: if isValidId(pincode) && isAdmin();
     }
 
-    match /areaRequests/{requestId} {
-      allow get: if isValidId(requestId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(requestId) && isVerifiedUser() &&
-        isValidAreaRequest(incoming()) &&
-        incoming().id == requestId &&
-        incoming().userId == request.auth.uid &&
-        incoming().status == 'waiting' &&
-        incoming().createdAt == request.time;
-      allow update: if isValidId(requestId) && isAdmin() &&
-        isValidAreaRequest(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(requestId) && isAdmin();
-    }
-
-    match /appliances/{applianceId} {
-      allow get: if isValidId(applianceId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(applianceId) && isVerifiedUser() &&
-        isValidAppliance(incoming()) &&
-        incoming().id == applianceId &&
-        incoming().userId == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isValidId(applianceId) && isVerifiedUser() &&
-        isValidAppliance(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (existing().userId == request.auth.uid || isAdmin());
-      allow delete: if isValidId(applianceId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
-    }
-
     match /paymentTransactions/{transactionId} {
       allow get: if isValidId(transactionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
@@ -796,7 +722,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          (incoming().gateway == 'cash_after_service' && incoming().status == 'pending' && incoming().purpose == 'booking') ||
+          (incoming().gateway in ['cash_on_delivery', 'cash_after_service'] && incoming().status == 'pending' && incoming().purpose in ['medicine_order', 'booking']) ||
           (incoming().gateway == 'pay_at_hospital' && incoming().status == 'pending' && incoming().purpose == 'doctor_appointment') ||
           (incoming().gateway == 'razorpay' && incoming().status == 'failed') ||
           (incoming().gateway == 'razorpay' && incoming().status == 'successful' && incoming().gatewayOrderId.size() >= 6 && incoming().gatewayPaymentId.size() >= 6)
@@ -846,53 +772,6 @@ service cloud.firestore {
       allow delete: if isValidId(configId) && isAdmin();
     }
 
-    match /technicians/{technicianId} {
-      allow get: if isValidId(technicianId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(technicianId) && isVerifiedUser() &&
-        isValidTechnician(incoming()) &&
-        incoming().id == technicianId &&
-        incoming().updatedAt == request.time &&
-        (
-          isAdmin() ||
-          (
-            incoming().verifiedByAdmin == false &&
-            incoming().email == request.auth.token.email &&
-            incoming().rating == 5 &&
-            incoming().completedCount == 0 &&
-            (!('addedByUid' in incoming()) || incoming().addedByUid == request.auth.uid)
-          )
-        );
-      allow update: if isValidId(technicianId) && isVerifiedUser() &&
-        isValidTechnician(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().updatedAt == request.time &&
-        (
-          isAdmin() ||
-          (
-            existing().email == request.auth.token.email &&
-            existing().verifiedByAdmin == true &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['availabilityStatus', 'availableSlots', 'workingHours', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(technicianId) && isAdmin();
-    }
-
-    match /warrantyCertificates/{certificateId} {
-      allow get: if isValidId(certificateId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(certificateId) && isAdmin() &&
-        isValidWarrantyCertificate(incoming()) &&
-        incoming().id == certificateId &&
-        incoming().createdAt == request.time;
-      allow update: if isValidId(certificateId) && isAdmin() &&
-        isValidWarrantyCertificate(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(certificateId) && isAdmin();
-    }
-
     match /doctorAppointments/{appointmentId} {
       allow get: if isValidId(appointmentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
@@ -923,6 +802,13 @@ service cloud.firestore {
           ) ||
           (
             existing().userId == request.auth.uid &&
+            existing().status == 'confirmed' &&
+            incoming().status == 'confirmed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['appointmentDate', 'appointmentTime', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            (!('paymentStatus' in existing()) || !(existing().paymentStatus in ['paid', 'successful'])) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'transactionId', 'receiptNumber', 'updatedAt']) &&
             incoming().transactionId.size() >= 4 &&
             exists(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)) &&
@@ -954,7 +840,8 @@ service cloud.firestore {
           (
             incoming().detailsVerified == false &&
             incoming().photoVerified == false &&
-            (!('imageUrl' in incoming()) || incoming().imageUrl == '')
+            (!('imageUrl' in incoming()) || incoming().imageUrl == '') &&
+            (!('verificationDate' in incoming()) || incoming().verificationDate == '')
           )
         );
       allow update: if isValidId(hospitalId) && isVerifiedUser() &&
@@ -974,6 +861,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'city', 'address', 'pincode', 'phone', 'emergencyPhone',
               'websiteUrl', 'email', 'googleMapsUrl', 'departments', 'ownershipType',
+              'primaryCategory', 'categories',
               'accreditation', 'visitingHours', 'updatedAt'
             ])
           )

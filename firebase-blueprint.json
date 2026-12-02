@@ -1,794 +1,315 @@
 {
   "entities": {
-    "Service": {
-      "title": "Service",
-      "description": "A home appliance or cleaning service category offered on SERVEON with editable minimum starting prices.",
+    "VerifiedPharmacy": {
+      "title": "VerifiedPharmacy",
+      "description": "State-licensed community, hospital, or retail pharmacy verified by SERVEON with valid drug license number.",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "name": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "categoryGroup": {
-          "type": "string",
-          "enum": ["appliance", "cleaning"]
-        },
-        "tagline": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 140
-        },
-        "description": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 500
-        },
-        "imageUrl": {
-          "type": "string",
-          "minLength": 5,
-          "maxLength": 300
-        },
-        "startingPrice": {
-          "type": "number"
-        },
-        "rating": {
-          "type": "number"
-        },
-        "reviewCount": {
-          "type": "number"
-        },
-        "durationEstimate": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "isActive": {
-          "type": "boolean"
-        },
-        "subServices": {
-          "type": "array"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "drugLicenseNo": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "address": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "pincode": { "type": "string", "maxLength": 10 },
+        "phone": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "operatingHours": { "type": "string", "maxLength": 80 },
+        "isVerified": { "type": "boolean" },
+        "verifiedBySource": { "type": "string", "maxLength": 160 },
+        "supportsCod": { "type": "boolean" },
+        "supportsExpressDelivery": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "name",
-        "categoryGroup",
-        "tagline",
-        "description",
-        "imageUrl",
-        "startingPrice",
-        "rating",
-        "reviewCount",
-        "durationEstimate",
-        "isActive",
-        "subServices",
-        "updatedAt"
+        "id", "name", "drugLicenseNo", "district", "city", "address",
+        "pincode", "phone", "operatingHours", "isVerified", "verifiedBySource",
+        "supportsCod", "supportsExpressDelivery", "updatedAt"
       ]
     },
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Private customer profile, saved addresses, favourites, and app preferences.",
+    "MedicineItem": {
+      "title": "MedicineItem",
+      "description": "Verified pharmacy medicine or OTC healthcare product with legal MRP cap (sellingPrice <= mrp).",
       "type": "object",
       "properties": {
-        "uid": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pharmacyId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pharmacyName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "pharmacyLicenseNo": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "genericComposition": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "manufacturer": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "packSize": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": {
           "type": "string",
-          "minLength": 6,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "enum": [
+            "Fever & Pain Relief",
+            "Cold & Cough",
+            "Allergy Care",
+            "Digestive Health",
+            "Acidity & Stomach Care",
+            "Diabetes & Cardiac Care",
+            "Antibiotics & Infection",
+            "Skin Care",
+            "Eye & Ear Care",
+            "Vitamins & Supplements",
+            "First-Aid Products",
+            "Personal Care",
+            "Medical Devices & Health Monitoring"
+          ]
         },
-        "fullName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "email": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "phone": {
-          "type": "string",
-          "maxLength": 24
-        },
-        "photoUrl": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "savedAddresses": {
-          "type": "array"
-        },
-        "familyMembers": {
-          "type": "array"
-        },
-        "favouriteServiceIds": {
-          "type": "array"
-        },
-        "theme": {
-          "type": "string",
-          "enum": ["light", "dark", "aurora"]
-        },
-        "language": {
-          "type": "string",
-          "maxLength": 32
-        },
-        "notificationsEnabled": {
-          "type": "boolean"
-        },
-        "bookingUpdatesEnabled": {
-          "type": "boolean"
-        },
-        "promoNotificationsEnabled": {
-          "type": "boolean"
-        },
-        "soundEffectsEnabled": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "productType": { "type": "string", "maxLength": 60 },
+        "strength": { "type": "string", "maxLength": 80 },
+        "usedFor": { "type": "string", "maxLength": 400 },
+        "description": { "type": "string", "maxLength": 500 },
+        "usageNote": { "type": "string", "maxLength": 400 },
+        "warnings": { "type": "string", "maxLength": 400 },
+        "imageUrl": { "type": "string", "maxLength": 260000 },
+        "imageSource": { "type": "string", "maxLength": 160 },
+        "mrp": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "inStock": { "type": "boolean" },
+        "prescriptionRequired": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "uid",
-        "fullName",
-        "email",
-        "phone",
-        "savedAddresses",
-        "favouriteServiceIds",
-        "theme",
-        "language",
-        "notificationsEnabled",
-        "bookingUpdatesEnabled",
-        "promoNotificationsEnabled",
-        "soundEffectsEnabled",
-        "createdAt",
-        "updatedAt"
+        "id", "pharmacyId", "pharmacyName", "pharmacyLicenseNo", "name",
+        "genericComposition", "manufacturer", "packSize", "category", "description",
+        "usageNote", "imageUrl", "mrp", "sellingPrice", "stockQty", "inStock",
+        "prescriptionRequired", "isActive", "updatedAt"
       ]
     },
-    "Booking": {
-      "title": "Booking",
-      "description": "Customer service booking with pricing breakdown, photo attachments, and 5-stage tracking status.",
+    "MedicineOrder": {
+      "title": "MedicineOrder",
+      "description": "Customer medicine delivery order with prescription upload, licensed pharmacist approval gate, and 5-stage tracking.",
       "type": "object",
       "properties": {
-        "id": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "customerEmail": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "addressLabel": { "type": "string", "maxLength": 40 },
+        "addressLine": { "type": "string", "minLength": 4, "maxLength": 240 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "pincode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[1-9][0-9]{5}$" },
+        "landmark": { "type": "string", "maxLength": 120 },
+        "items": { "type": "array" },
+        "pharmacyId": { "type": "string", "maxLength": 64 },
+        "pharmacyName": { "type": "string", "maxLength": 140 },
+        "pharmacyLicenseNo": { "type": "string", "maxLength": 64 },
+        "prescriptionRequired": { "type": "boolean" },
+        "prescriptionImageUrl": { "type": "string", "maxLength": 360000 },
+        "prescriptionDoctorNote": { "type": "string", "maxLength": 300 },
+        "rxVerification": {
+          "type": "object",
+          "properties": {
+            "medicineName": { "type": "string", "minLength": 1, "maxLength": 150 },
+            "strength": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "dosage": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "frequency": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "duration": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "checkedMedicineName": { "type": "boolean" },
+            "checkedStrength": { "type": "boolean" },
+            "checkedDosage": { "type": "boolean" },
+            "checkedFrequency": { "type": "boolean" },
+            "checkedDuration": { "type": "boolean" },
+            "ocrDraftText": { "type": "string", "maxLength": 4000 },
+            "ocrFlaggedWordsCount": { "type": "number" },
+            "reviewedAgainstOriginal": { "type": "boolean" },
+            "pharmacistOrPrescriberCheckStatus": {
+              "type": "string",
+              "enum": ["not_required", "pending_review", "approved", "rejected"]
+            },
+            "verifiedAtIso": { "type": "string", "maxLength": 40 }
+          },
+          "required": [
+            "medicineName", "strength", "dosage", "frequency", "duration",
+            "checkedMedicineName", "checkedStrength", "checkedDosage", "checkedFrequency", "checkedDuration",
+            "ocrDraftText", "ocrFlaggedWordsCount", "reviewedAgainstOriginal",
+            "pharmacistOrPrescriberCheckStatus", "verifiedAtIso"
+          ]
+        },
+        "pharmacistReviewStatus": {
           "type": "string",
-          "minLength": 4,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "enum": ["not_required", "pending_review", "approved", "rejected"]
         },
-        "userId": {
-          "type": "string",
-          "minLength": 6,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "customerName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "customerEmail": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "customerPhone": {
-          "type": "string",
-          "maxLength": 24
-        },
-        "serviceId": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "serviceName": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "subServiceName": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100
-        },
-        "applianceOrCleaningType": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "problemDescription": {
-          "type": "string",
-          "maxLength": 800
-        },
-        "photoUrls": {
-          "type": "array"
-        },
-        "addressLabel": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "addressLine": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 240
-        },
-        "city": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "district": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "state": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "landmark": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "pincode": {
-          "type": "string",
-          "minLength": 6,
-          "maxLength": 6,
-          "pattern": "^[1-9][0-9]{5}$"
-        },
-        "preferredDate": {
-          "type": "string",
-          "maxLength": 20
-        },
-        "timeSlot": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "minimumPrice": {
-          "type": "number"
-        },
-        "additionalCharges": {
-          "type": "number"
-        },
-        "discountAmount": {
-          "type": "number"
-        },
-        "promoCode": {
-          "type": "string",
-          "maxLength": 30
-        },
-        "estimatedTotal": {
-          "type": "number"
-        },
+        "pharmacistName": { "type": "string", "maxLength": 80 },
+        "pharmacistLicenseNo": { "type": "string", "maxLength": 64 },
+        "pharmacistReviewNote": { "type": "string", "maxLength": 300 },
+        "deliveryTier": { "type": "string", "enum": ["economy", "standard", "express"] },
+        "deliveryChargeINR": { "type": "number" },
+        "mrpTotalINR": { "type": "number" },
+        "subtotalINR": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "promoCode": { "type": "string", "maxLength": 30 },
+        "plusDeliveryWaived": { "type": "boolean" },
+        "finalAmountINR": { "type": "number" },
+        "estimatedDeliveryLabel": { "type": "string", "maxLength": 80 },
         "status": {
           "type": "string",
-          "enum": ["received", "assigned", "on_the_way", "arrived", "started", "completed", "cancelled"]
-        },
-        "technicianName": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "technicianPhone": {
-          "type": "string",
-          "maxLength": 24
-        },
-        "technicianPhotoUrl": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "technicianLat": {
-          "type": ["number", "null"]
-        },
-        "technicianLng": {
-          "type": ["number", "null"]
-        },
-        "locationSharingActive": {
-          "type": "boolean"
-        },
-        "locationUpdatedAt": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "customerLat": {
-          "type": ["number", "null"]
-        },
-        "customerLng": {
-          "type": ["number", "null"]
-        },
-        "paymentStatus": {
-          "type": "string",
-          "enum": ["pending", "paid", "successful", "failed", "refunded"]
-        },
-        "paymentMethod": {
-          "type": "string",
-          "maxLength": 32
-        },
-        "transactionId": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "receiptNumber": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "invoiceNumber": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "partsReplaced": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "warrantyInfo": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "applianceId": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "memberDiscountAmount": {
-          "type": "number"
-        },
-        "rating": {
-          "type": "number"
-        },
-        "reviewText": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "applianceBrand": {
-          "type": "string",
-          "maxLength": 60
-        },
-        "estimateApproved": {
-          "type": "boolean"
-        },
-        "estimatorBreakdown": {
-          "type": "object"
-        },
-        "extraWorkQuote": {
-          "type": "object"
-        },
-        "assignedTechnicianId": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "assignedTechnicianEmail": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "warrantyCertificateId": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "userId",
-        "customerName",
-        "customerEmail",
-        "customerPhone",
-        "serviceId",
-        "serviceName",
-        "subServiceName",
-        "applianceOrCleaningType",
-        "problemDescription",
-        "photoUrls",
-        "addressLabel",
-        "addressLine",
-        "city",
-        "district",
-        "state",
-        "landmark",
-        "pincode",
-        "preferredDate",
-        "timeSlot",
-        "minimumPrice",
-        "additionalCharges",
-        "discountAmount",
-        "promoCode",
-        "estimatedTotal",
-        "status",
-        "technicianName",
-        "technicianPhone",
-        "paymentStatus",
-        "rating",
-        "reviewText",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "Review": {
-      "title": "Review",
-      "description": "Public customer review and rating for a service.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "bookingId": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 6,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "customerName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "serviceId": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "serviceName": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "rating": {
-          "type": "number"
-        },
-        "comment": {
-          "type": "string",
-          "minLength": 3,
-          "maxLength": 500
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "bookingId",
-        "userId",
-        "customerName",
-        "serviceId",
-        "serviceName",
-        "rating",
-        "comment",
-        "createdAt"
-      ]
-    },
-    "Offer": {
-      "title": "Offer",
-      "description": "Promotional discount offer applicable during service booking.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 40,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "code": {
-          "type": "string",
-          "minLength": 3,
-          "maxLength": 24
-        },
-        "title": {
-          "type": "string",
-          "minLength": 3,
-          "maxLength": 80
-        },
-        "description": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 160
-        },
-        "discountType": {
-          "type": "string",
-          "enum": ["flat", "percent"]
-        },
-        "discountValue": {
-          "type": "number"
-        },
-        "minOrderAmount": {
-          "type": "number"
-        },
-        "isActive": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "code",
-        "title",
-        "description",
-        "discountType",
-        "discountValue",
-        "minOrderAmount",
-        "isActive"
-      ]
-    },
-    "SupportTicket": {
-      "title": "SupportTicket",
-      "description": "Customer support message or problem report.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 6,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "customerName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "subject": {
-          "type": "string",
-          "minLength": 3,
-          "maxLength": 120
-        },
-        "message": {
-          "type": "string",
-          "minLength": 5,
-          "maxLength": 1000
-        },
-        "status": {
-          "type": "string",
-          "enum": ["open", "resolved"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "userId",
-        "customerName",
-        "subject",
-        "message",
-        "status",
-        "createdAt"
-      ]
-    },
-    "ServiceArea": {
-      "title": "ServiceArea",
-      "description": "PIN-code-based service coverage area activated and managed by SERVEON administrators.",
-      "type": "object",
-      "properties": {
-        "pincode": {
-          "type": "string",
-          "minLength": 6,
-          "maxLength": 6,
-          "pattern": "^[1-9][0-9]{5}$"
-        },
-        "state": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "stateCode": {
-          "type": "string",
-          "maxLength": 10
-        },
-        "district": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "city": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 80
-        },
-        "locality": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "supportedServiceIds": {
-          "type": "array"
-        },
-        "isActive": {
-          "type": "boolean"
-        },
-        "technicianStatus": {
-          "type": "string",
-          "enum": ["available", "limited", "unavailable"]
-        },
-        "technicianCount": {
-          "type": "number"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "pincode",
-        "state",
-        "stateCode",
-        "district",
-        "city",
-        "locality",
-        "supportedServiceIds",
-        "isActive",
-        "technicianStatus",
-        "technicianCount",
-        "updatedAt"
-      ]
-    },
-    "AreaRequest": {
-      "title": "AreaRequest",
-      "description": "Customer Notify Me request for an unsupported or inactive PIN code.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "userId": {
-          "type": "string",
-          "minLength": 6,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "pincode": {
-          "type": "string",
-          "minLength": 6,
-          "maxLength": 6,
-          "pattern": "^[1-9][0-9]{5}$"
-        },
-        "state": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "district": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "city": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "customerName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "customerEmail": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "customerPhone": {
-          "type": "string",
-          "maxLength": 24
-        },
-        "requestedServiceId": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "requestedServiceName": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "notes": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "status": {
-          "type": "string",
-          "enum": ["waiting", "notified", "launched"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "userId",
-        "pincode",
-        "state",
-        "district",
-        "city",
-        "customerName",
-        "customerEmail",
-        "customerPhone",
-        "requestedServiceId",
-        "requestedServiceName",
-        "notes",
-        "status",
-        "createdAt"
-      ]
-    },
-    "Appliance": {
-      "title": "Appliance",
-      "description": "Registered home appliance in SERVEON Home Care with warranty and maintenance schedule.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 4, "maxLength": 64 },
-        "userId": { "type": "string", "minLength": 6, "maxLength": 128 },
-        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
-        "category": { "type": "string", "maxLength": 40 },
-        "brand": { "type": "string", "maxLength": 60 },
-        "modelNumber": { "type": "string", "maxLength": 80 },
-        "purchaseDate": { "type": "string", "maxLength": 20 },
-        "installationDate": { "type": "string", "maxLength": 20 },
-        "lastServiceDate": { "type": "string", "maxLength": 20 },
-        "nextServiceDate": { "type": "string", "maxLength": 20 },
-        "customReminderDate": { "type": "string", "maxLength": 20 },
-        "warrantyExpiryDate": { "type": "string", "maxLength": 20 },
-        "warrantyDocUrl": { "type": "string", "maxLength": 260000 },
-        "imageUrl": { "type": "string", "maxLength": 300 },
-        "notes": { "type": "string", "maxLength": 400 },
-        "serialNumber": { "type": "string", "maxLength": 80 },
-        "photoUrl": { "type": "string", "maxLength": 260000 },
-        "remindersEnabled": { "type": "boolean" },
+          "enum": [
+            "order_received",
+            "pharmacy_reviewing",
+            "approved_and_packed",
+            "out_for_delivery",
+            "delivered",
+            "cancelled",
+            "rejected"
+          ]
+        },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "successful", "failed", "refunded"] },
+        "paymentMethod": { "type": "string", "maxLength": 32 },
+        "transactionId": { "type": "string", "maxLength": 80 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "refundStatus": { "type": "string", "enum": ["none", "refunded"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id", "userId", "name", "category", "brand", "modelNumber",
-        "purchaseDate", "installationDate", "lastServiceDate", "nextServiceDate",
-        "customReminderDate", "warrantyExpiryDate", "warrantyDocUrl",
-        "imageUrl", "notes", "remindersEnabled", "createdAt", "updatedAt"
+        "id", "userId", "customerName", "customerEmail", "customerPhone",
+        "addressLabel", "addressLine", "city", "district", "state", "pincode", "landmark",
+        "items", "pharmacyId", "pharmacyName", "pharmacyLicenseNo",
+        "prescriptionRequired", "prescriptionImageUrl", "prescriptionDoctorNote",
+        "pharmacistReviewStatus", "pharmacistName", "pharmacistLicenseNo", "pharmacistReviewNote",
+        "deliveryTier", "deliveryChargeINR", "mrpTotalINR", "subtotalINR", "discountAmount",
+        "promoCode", "plusDeliveryWaived", "finalAmountINR", "estimatedDeliveryLabel",
+        "status", "paymentStatus", "createdAt", "updatedAt"
       ]
+    },
+    "AmbulanceService": {
+      "title": "AmbulanceService",
+      "description": "Verified ambulance service or 24x7 emergency casualty contact entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 240 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "alternatePhone": { "type": "string", "maxLength": 32 },
+        "serviceType": {
+          "type": "string",
+          "enum": [
+            "108 Emergency",
+            "Hospital Casualty",
+            "ALS Cardiac Ambulance",
+            "BLS Ambulance",
+            "Private ICU Ambulance"
+          ]
+        },
+        "is24x7": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "verificationSource": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "name", "district", "city", "address", "phone",
+        "serviceType", "is24x7", "verified", "verificationSource", "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile, saved addresses, family members, favourites, and app preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "savedAddresses": { "type": "array" },
+        "familyMembers": { "type": "array" },
+        "favouriteMedicineIds": { "type": "array" },
+        "favouriteServiceIds": { "type": "array" },
+        "theme": { "type": "string", "enum": ["light", "dark", "aurora"] },
+        "language": { "type": "string", "maxLength": 32 },
+        "notificationsEnabled": { "type": "boolean" },
+        "bookingUpdatesEnabled": { "type": "boolean" },
+        "promoNotificationsEnabled": { "type": "boolean" },
+        "soundEffectsEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "fullName", "email", "phone", "savedAddresses", "theme",
+        "language", "notificationsEnabled", "bookingUpdatesEnabled",
+        "promoNotificationsEnabled", "soundEffectsEnabled", "createdAt", "updatedAt"
+      ]
+    },
+    "Offer": {
+      "title": "Offer",
+      "description": "Promotional discount offer applicable during medicine checkout or health plans.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 4, "maxLength": 160 },
+        "discountType": { "type": "string", "enum": ["flat", "percent"] },
+        "discountValue": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "code", "title", "description", "discountType", "discountValue", "minOrderAmount", "isActive"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support inquiry or pharmacy/delivery issue report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "customerName", "subject", "message", "status", "createdAt"]
+    },
+    "ServiceArea": {
+      "title": "ServiceArea",
+      "description": "PIN-code-based pharmacy delivery & emergency coverage area.",
+      "type": "object",
+      "properties": {
+        "pincode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[1-9][0-9]{5}$" },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "stateCode": { "type": "string", "maxLength": 10 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "locality": { "type": "string", "maxLength": 100 },
+        "supportedServiceIds": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "technicianStatus": { "type": "string", "enum": ["available", "limited", "unavailable"] },
+        "technicianCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pincode", "state", "stateCode", "district", "city", "locality", "supportedServiceIds", "isActive", "technicianStatus", "technicianCount", "updatedAt"]
     },
     "PaymentTransaction": {
       "title": "PaymentTransaction",
-      "description": "Verified payment record for home bookings, doctor appointments, or SERVEON PLUS memberships (never stores card/CVV/UPI PIN).",
+      "description": "Verified payment record for medicine orders, doctor appointments, or SERVEON PLUS memberships.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 4, "maxLength": 80 },
         "userId": { "type": "string", "minLength": 6, "maxLength": 128 },
         "bookingId": { "type": "string", "maxLength": 64 },
-        "purpose": { "type": "string", "enum": ["booking", "membership", "doctor_appointment"] },
+        "purpose": { "type": "string", "enum": ["medicine_order", "membership", "doctor_appointment", "booking"] },
         "membershipPlanId": { "type": "string", "maxLength": 40 },
-        "method": { "type": "string", "enum": ["upi", "gpay", "phonepe", "paytm", "debit_card", "credit_card", "net_banking", "wallet", "cash", "pay_at_hospital"] },
+        "method": { "type": "string", "enum": ["upi", "upi_qr", "gpay", "phonepe", "paytm", "debit_card", "credit_card", "net_banking", "wallet", "cash", "pay_at_hospital"] },
         "serviceCharge": { "type": "number" },
         "additionalCharges": { "type": "number" },
         "discountAmount": { "type": "number" },
         "finalAmount": { "type": "number" },
         "currency": { "type": "string", "maxLength": 10 },
         "status": { "type": "string", "enum": ["pending", "successful", "failed", "refunded"] },
-        "gateway": { "type": "string", "enum": ["razorpay", "cash_after_service", "pay_at_hospital"] },
+        "gateway": { "type": "string", "enum": ["razorpay", "cash_on_delivery", "cash_after_service", "pay_at_hospital"] },
         "gatewayOrderId": { "type": "string", "maxLength": 100 },
         "gatewayPaymentId": { "type": "string", "maxLength": 100 },
         "receiptNumber": { "type": "string", "maxLength": 64 },
@@ -810,7 +331,7 @@
     },
     "Membership": {
       "title": "Membership",
-      "description": "Customer SERVEON PLUS subscription record with validity and renewal date.",
+      "description": "Customer SERVEON PLUS healthcare and pharmacy delivery membership record.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 6, "maxLength": 128 },
@@ -834,87 +355,19 @@
     },
     "AppConfig": {
       "title": "AppConfig",
-      "description": "Admin-managed SERVEON PLUS plans, health checkup packages, enabled payment methods, and maintenance reminder intervals.",
+      "description": "Admin-managed SERVEON PLUS plans, health checkup packages, enabled payment methods, and medicine delivery fees.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 40 },
         "membershipPlans": { "type": "array" },
         "enabledPaymentMethods": { "type": "array" },
-        "cashAfterServiceEnabled": { "type": "boolean" },
-        "reminderIntervalsDays": { "type": "object" },
-        "pricingRules": { "type": "array" },
+        "cashOnDeliveryEnabled": { "type": "boolean" },
+        "freeDeliveryThresholdINR": { "type": "number" },
+        "deliveryFees": { "type": "object" },
         "healthCheckupPackages": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "id", "membershipPlans", "enabledPaymentMethods",
-        "cashAfterServiceEnabled", "reminderIntervalsDays", "updatedAt"
-      ]
-    },
-    "Technician": {
-      "title": "Technician",
-      "description": "SERVEON All-India field service provider profile approved by administrators.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "email": { "type": "string", "maxLength": 120 },
-        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
-        "phone": { "type": "string", "maxLength": 24 },
-        "photoUrl": { "type": "string", "maxLength": 260000 },
-        "specialisation": { "type": "string", "maxLength": 120 },
-        "serviceIds": { "type": "array" },
-        "yearsExperience": { "type": "number" },
-        "verifiedByAdmin": { "type": "boolean" },
-        "qualifications": { "type": "string", "maxLength": 200 },
-        "rating": { "type": "number" },
-        "completedCount": { "type": "number" },
-        "serviceAreaPincodes": { "type": "array" },
-        "state": { "type": "string", "maxLength": 80 },
-        "district": { "type": "string", "maxLength": 80 },
-        "city": { "type": "string", "maxLength": 80 },
-        "pincode": { "type": "string", "maxLength": 10 },
-        "address": { "type": "string", "maxLength": 240 },
-        "lat": { "type": ["number", "null"] },
-        "lng": { "type": ["number", "null"] },
-        "baseChargeINR": { "type": "number" },
-        "workingHours": { "type": "string", "maxLength": 80 },
-        "availableSlots": { "type": "array" },
-        "allowsMemberDiscount": { "type": "boolean" },
-        "addedByUid": { "type": "string", "maxLength": 128 },
-        "availabilityStatus": { "type": "string", "enum": ["available", "on_job", "offline"] },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "id", "email", "fullName", "phone", "photoUrl", "specialisation",
-        "serviceIds", "yearsExperience", "verifiedByAdmin", "qualifications",
-        "rating", "completedCount", "serviceAreaPincodes", "availabilityStatus", "updatedAt"
-      ]
-    },
-    "WarrantyCertificate": {
-      "title": "WarrantyCertificate",
-      "description": "Digital warranty certificate issued by SERVEON admin on a completed service booking.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "certificateNumber": { "type": "string", "maxLength": 64 },
-        "bookingId": { "type": "string", "maxLength": 64 },
-        "userId": { "type": "string", "minLength": 6, "maxLength": 128 },
-        "customerName": { "type": "string", "maxLength": 80 },
-        "applianceDetails": { "type": "string", "maxLength": 160 },
-        "servicePerformed": { "type": "string", "maxLength": 160 },
-        "partsReplaced": { "type": "string", "maxLength": 500 },
-        "technicianName": { "type": "string", "maxLength": 80 },
-        "startDate": { "type": "string", "maxLength": 20 },
-        "expiryDate": { "type": "string", "maxLength": 20 },
-        "terms": { "type": "string", "maxLength": 600 },
-        "issuedByEmail": { "type": "string", "maxLength": 120 },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "id", "certificateNumber", "bookingId", "userId", "customerName",
-        "applianceDetails", "servicePerformed", "partsReplaced", "technicianName",
-        "startDate", "expiryDate", "terms", "issuedByEmail", "createdAt"
-      ]
+      "required": ["id", "membershipPlans", "enabledPaymentMethods", "updatedAt"]
     },
     "DoctorAppointment": {
       "title": "DoctorAppointment",
@@ -927,6 +380,8 @@
         "patientEmail": { "type": "string", "maxLength": 120 },
         "patientPhone": { "type": "string", "minLength": 6, "maxLength": 24 },
         "patientRelation": { "type": "string", "maxLength": 40 },
+        "familyMemberId": { "type": "string", "maxLength": 64 },
+        "familyMemberRelation": { "type": "string", "maxLength": 40 },
         "patientConcernNote": { "type": "string", "maxLength": 300 },
         "doctorId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "doctorName": { "type": "string", "minLength": 2, "maxLength": 80 },
@@ -936,32 +391,13 @@
         "speciality": {
           "type": "string",
           "enum": [
-            "General Medicine",
-            "Cardiology",
-            "Dermatology",
-            "Dentistry",
-            "Ophthalmology",
-            "Gastroenterology",
-            "Orthopedics",
-            "Pediatrics",
-            "ENT",
-            "Neurology",
-            "Nephrology",
-            "Urology",
-            "Gynecology",
-            "Endocrinology",
-            "Pulmonology",
-            "Psychiatry",
-            "Oncology",
-            "Rheumatology",
-            "Hematology",
-            "Infectious Disease"
+            "General Medicine", "Cardiology", "Dermatology", "Dentistry", "Ophthalmology",
+            "Gastroenterology", "Orthopedics", "Pediatrics", "ENT", "Neurology",
+            "Nephrology", "Urology", "Gynecology", "Endocrinology", "Pulmonology",
+            "Psychiatry", "Oncology", "Rheumatology", "Hematology", "Infectious Disease"
           ]
         },
-        "consultationMode": {
-          "type": "string",
-          "enum": ["In-Person Hospital Visit", "Online Video Consultation"]
-        },
+        "consultationMode": { "type": "string", "enum": ["In-Person Hospital Visit", "Online Video Consultation"] },
         "hospitalId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "hospitalName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "hospitalPhone": { "type": "string", "maxLength": 32 },
@@ -973,6 +409,8 @@
         "consultationFeeINR": { "type": "number" },
         "originalFeeINR": { "type": "number" },
         "memberDiscountAmount": { "type": "number" },
+        "memberDiscountINR": { "type": "number" },
+        "plusDiscountApplied": { "type": "boolean" },
         "priorityApplied": { "type": "boolean" },
         "paymentStatus": { "type": "string", "enum": ["pending", "paid", "successful", "failed", "refunded"] },
         "paymentMethod": { "type": "string", "maxLength": 32 },
@@ -993,7 +431,7 @@
     },
     "KeralaHospitalEntry": {
       "title": "KeralaHospitalEntry",
-      "description": "Expandable Kerala hospital directory entry stored in Firestore for new verified or community-submitted hospitals across all 14 districts.",
+      "description": "Expandable Kerala 14-district hospital & casualty directory entry.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -1017,12 +455,17 @@
         "googleMapsUrl": { "type": "string", "maxLength": 320 },
         "departments": { "type": "array" },
         "ownershipType": { "type": "string", "enum": ["Public / Government", "Private", "Not Verified"] },
+        "primaryCategory": { "type": "string", "maxLength": 60 },
+        "categories": { "type": "array" },
         "imageUrl": { "type": "string", "maxLength": 320 },
         "photoVerified": { "type": "boolean" },
         "photoSource": { "type": "string", "maxLength": 120 },
         "accreditation": { "type": "string", "maxLength": 160 },
         "visitingHours": { "type": "string", "maxLength": 120 },
         "detailsVerified": { "type": "boolean" },
+        "verificationSource": { "type": "string", "maxLength": 160 },
+        "verificationDate": { "type": "string", "maxLength": 32 },
+        "registrationNumber": { "type": "string", "maxLength": 64 },
         "sourceDataset": { "type": "string", "maxLength": 100 },
         "addedByUid": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "addedByName": { "type": "string", "maxLength": 80 },
@@ -1037,21 +480,25 @@
     }
   },
   "firestore": {
-    "/services/{serviceId}": {
-      "schema": { "$ref": "#/entities/Service" },
-      "description": "Service catalog with editable minimum prices and sub-services."
+    "/pharmacies/{pharmacyId}": {
+      "schema": { "$ref": "#/entities/VerifiedPharmacy" },
+      "description": "Verified state-licensed pharmacy partners."
+    },
+    "/medicines/{medicineId}": {
+      "schema": { "$ref": "#/entities/MedicineItem" },
+      "description": "Medicines and OTC healthcare items offered by verified pharmacies at or below legal MRP."
+    },
+    "/medicineOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/MedicineOrder" },
+      "description": "Customer medicine delivery orders with prescription upload, licensed pharmacist verification, and 5-stage tracking."
+    },
+    "/ambulanceServices/{serviceId}": {
+      "schema": { "$ref": "#/entities/AmbulanceService" },
+      "description": "Verified ambulance services and 24x7 hospital casualty emergency contacts."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private customer profile, saved addresses, and theme/notification preferences."
-    },
-    "/bookings/{bookingId}": {
-      "schema": { "$ref": "#/entities/Booking" },
-      "description": "Customer bookings with 6-stage live tracking, GPS coordinates, and transparent pricing."
-    },
-    "/reviews/{reviewId}": {
-      "schema": { "$ref": "#/entities/Review" },
-      "description": "Verified customer service reviews and star ratings."
+      "description": "Private customer profile, saved addresses, family members, and app preferences."
     },
     "/offers/{offerId}": {
       "schema": { "$ref": "#/entities/Offer" },
@@ -1063,15 +510,7 @@
     },
     "/serviceAreas/{pincode}": {
       "schema": { "$ref": "#/entities/ServiceArea" },
-      "description": "Admin-managed PIN code service coverage areas, supported services, and technician availability."
-    },
-    "/areaRequests/{requestId}": {
-      "schema": { "$ref": "#/entities/AreaRequest" },
-      "description": "Customer Notify Me interest requests from unsupported PIN codes."
-    },
-    "/appliances/{applianceId}": {
-      "schema": { "$ref": "#/entities/Appliance" },
-      "description": "Customer-registered appliances for SERVEON Home Care and maintenance reminders."
+      "description": "Admin-managed PIN code delivery coverage areas."
     },
     "/paymentTransactions/{transactionId}": {
       "schema": { "$ref": "#/entities/PaymentTransaction" },
@@ -1079,19 +518,11 @@
     },
     "/memberships/{userId}": {
       "schema": { "$ref": "#/entities/Membership" },
-      "description": "Customer SERVEON PLUS membership plans and validity."
+      "description": "Customer SERVEON PLUS healthcare and pharmacy delivery membership plans."
     },
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/AppConfig" },
-      "description": "Global platform configuration for membership plans, payments, pricing rules, and reminder intervals."
-    },
-    "/technicians/{technicianId}": {
-      "schema": { "$ref": "#/entities/Technician" },
-      "description": "Admin-verified SERVEON technicians and service specializations."
-    },
-    "/warrantyCertificates/{certificateId}": {
-      "schema": { "$ref": "#/entities/WarrantyCertificate" },
-      "description": "Admin-issued digital warranty certificates linked to completed service bookings."
+      "description": "Global platform configuration for membership plans, payments, and delivery tiers."
     },
     "/doctorAppointments/{appointmentId}": {
       "schema": { "$ref": "#/entities/DoctorAppointment" },
@@ -1099,7 +530,7 @@
     },
     "/keralaHospitals/{hospitalId}": {
       "schema": { "$ref": "#/entities/KeralaHospitalEntry" },
-      "description": "Expandable Kerala 14-district hospital directory records added or verified by admins and verified users."
+      "description": "Expandable Kerala 14-district hospital and casualty directory."
     }
   }
 }

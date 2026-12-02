@@ -1,7 +1,11 @@
 {
   "name": "Remix SERVEON",
-  "description": "Book trusted home appliance installation, repair, maintenance, and deep cleaning services at transparent starting prices.",
-  "requestFramePermissions": [],
+  "description": "Order genuine medicines from verified licensed pharmacies with prescription review, transparent MRP pricing, 5-stage live tracking, doctor finder, and 112 emergency hospital locator.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera",
+    "geolocation"
+  ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]

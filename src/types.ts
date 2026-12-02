@@ -1,22 +1,13 @@
 export type ThemeMode = 'light' | 'dark' | 'aurora';
-export type TabId = 'home' | 'services' | 'bookings' | 'homecare' | 'account';
-export type CategoryGroup = 'appliance' | 'cleaning';
+export type TabId = 'home' | 'pharmacy' | 'emergency' | 'orders' | 'account';
 export type LanguageCode = 'English' | 'हिन्दी' | 'ಕನ್ನಡ' | 'தமிழ்' | 'മലയാളം';
 export type AddressType = 'Home' | 'Work' | 'Other';
 
-export type BookingStatus =
-  | 'received'
-  | 'assigned'
-  | 'on_the_way'
-  | 'arrived'
-  | 'started'
-  | 'completed'
-  | 'cancelled';
-
-export type BookingPaymentStatus = 'pending' | 'paid' | 'successful' | 'failed' | 'refunded';
+export type PaymentStatus = 'pending' | 'paid' | 'successful' | 'failed' | 'refunded';
 
 export type PaymentMethodId =
   | 'upi'
+  | 'upi_qr'
   | 'gpay'
   | 'phonepe'
   | 'paytm'
@@ -31,40 +22,184 @@ export type PaymentTxStatus = 'pending' | 'successful' | 'failed' | 'refunded';
 
 export type MembershipTier = 'free' | 'monthly' | 'yearly';
 
-export type ApplianceCategory =
-  | 'washing-machine'
-  | 'air-conditioner'
-  | 'refrigerator'
-  | 'cctv'
-  | 'fan'
-  | 'air-cooler'
-  | 'tv'
-  | 'microwave'
-  | 'dishwasher'
-  | 'water-purifier';
+export type MedicineCategory =
+  | 'Fever & Pain Relief'
+  | 'Cold & Cough'
+  | 'Allergy Care'
+  | 'Digestive Health'
+  | 'Acidity & Stomach Care'
+  | 'Diabetes & Cardiac Care'
+  | 'Antibiotics & Infection'
+  | 'Skin Care'
+  | 'Eye & Ear Care'
+  | 'Vitamins & Supplements'
+  | 'First-Aid Products'
+  | 'Personal Care'
+  | 'Medical Devices & Health Monitoring';
 
-export interface SubServiceItem {
+export type MedicineOrderStage =
+  | 'order_received'
+  | 'pharmacy_reviewing'
+  | 'approved_and_packed'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled'
+  | 'rejected';
+
+export type PharmacistReviewStatus =
+  | 'not_required'
+  | 'pending_review'
+  | 'approved'
+  | 'rejected';
+
+export type DeliveryTierId = 'economy' | 'standard' | 'express';
+
+export interface VerifiedPharmacy {
   id: string;
   name: string;
-  startingPrice: number;
-  duration: string;
-  description: string;
+  drugLicenseNo: string;
+  district: string;
+  city: string;
+  address: string;
+  pincode: string;
+  phone: string;
+  operatingHours: string;
+  isVerified: boolean;
+  verifiedBySource: string;
+  supportsCod: boolean;
+  supportsExpressDelivery: boolean;
+  updatedAt?: unknown;
 }
 
-export interface ServiceItem {
+export interface MedicineItem {
+  id: string;
+  pharmacyId: string;
+  pharmacyName: string;
+  pharmacyLicenseNo: string;
+  name: string;
+  genericComposition: string;
+  manufacturer: string;
+  packSize: string;
+  category: MedicineCategory;
+  productType?: string;
+  strength?: string;
+  usedFor?: string;
+  description: string;
+  usageNote: string;
+  warnings?: string;
+  imageUrl: string;
+  imageSource?: string;
+  mrp: number;
+  sellingPrice: number;
+  stockQty: number;
+  inStock: boolean;
+  prescriptionRequired: boolean;
+  isActive: boolean;
+  updatedAt?: unknown;
+}
+
+export interface CartItem {
+  medicineId: string;
+  quantity: number;
+}
+
+export interface MedicineOrderItem {
+  medicineId: string;
+  name: string;
+  genericComposition: string;
+  manufacturer: string;
+  packSize: string;
+  pharmacyId: string;
+  pharmacyName: string;
+  quantity: number;
+  mrp: number;
+  unitPrice: number;
+  lineTotal: number;
+  prescriptionRequired: boolean;
+}
+
+export interface RxVerificationRecord {
+  medicineName: string;
+  strength: string;
+  dosage: string;
+  frequency: string;
+  duration: string;
+  checkedMedicineName: boolean;
+  checkedStrength: boolean;
+  checkedDosage: boolean;
+  checkedFrequency: boolean;
+  checkedDuration: boolean;
+  ocrDraftText: string;
+  ocrFlaggedWordsCount: number;
+  reviewedAgainstOriginal: boolean;
+  pharmacistOrPrescriberCheckStatus: PharmacistReviewStatus;
+  verifiedAtIso: string;
+}
+
+export interface MedicineOrder {
+  id: string;
+  userId: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  addressLabel: string;
+  addressLine: string;
+  city: string;
+  district: string;
+  state: string;
+  pincode: string;
+  landmark: string;
+  items: MedicineOrderItem[];
+  pharmacyId: string;
+  pharmacyName: string;
+  pharmacyLicenseNo: string;
+  prescriptionRequired: boolean;
+  prescriptionImageUrl: string;
+  prescriptionDoctorNote: string;
+  rxVerification?: RxVerificationRecord;
+  pharmacistReviewStatus: PharmacistReviewStatus;
+  pharmacistName: string;
+  pharmacistLicenseNo: string;
+  pharmacistReviewNote: string;
+  deliveryTier: DeliveryTierId;
+  deliveryChargeINR: number;
+  mrpTotalINR: number;
+  subtotalINR: number;
+  discountAmount: number;
+  promoCode: string;
+  plusDeliveryWaived: boolean;
+  finalAmountINR: number;
+  estimatedDeliveryLabel: string;
+  status: MedicineOrderStage;
+  paymentStatus: PaymentStatus;
+  paymentMethod?: PaymentMethodId | '';
+  transactionId?: string;
+  receiptNumber?: string;
+  refundStatus?: 'none' | 'refunded';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type AmbulanceServiceType =
+  | '108 Emergency'
+  | 'Hospital Casualty'
+  | 'ALS Cardiac Ambulance'
+  | 'BLS Ambulance'
+  | 'Private ICU Ambulance';
+
+export interface AmbulanceService {
   id: string;
   name: string;
-  categoryGroup: CategoryGroup;
-  tagline: string;
-  description: string;
-  imageUrl: string;
-  startingPrice: number;
-  rating: number;
-  reviewCount: number;
-  durationEstimate: string;
-  isActive: boolean;
-  subServices: SubServiceItem[];
-  applianceTypes?: string[];
+  district: string;
+  city: string;
+  address: string;
+  phone: string;
+  alternatePhone?: string;
+  serviceType: AmbulanceServiceType;
+  is24x7: boolean;
+  verified: boolean;
+  verificationSource: string;
+  notes?: string;
   updatedAt?: unknown;
 }
 
@@ -106,7 +241,7 @@ export interface UserProfile {
   photoUrl?: string;
   savedAddresses: SavedAddress[];
   familyMembers?: FamilyMember[];
-  favouriteServiceIds: string[];
+  favouriteMedicineIds: string[];
   theme: ThemeMode;
   language: LanguageCode;
   notificationsEnabled: boolean;
@@ -117,197 +252,11 @@ export interface UserProfile {
   updatedAt?: unknown;
 }
 
-export interface EstimatorBreakdown {
-  serviceId: string;
-  serviceName: string;
-  workType: 'repair' | 'installation' | 'servicing' | 'cleaning';
-  brand: string;
-  problemLabel: string;
-  inspectionFee: number;
-  labourCharge: number;
-  estimatedPartsMin: number;
-  estimatedPartsMax: number;
-  urgencySurcharge: number;
-  memberDiscount: number;
-  totalEstimateMin: number;
-  totalEstimateMax: number;
-}
-
-export interface ExtraWorkQuote {
-  amount: number;
-  description: string;
-  status: 'none' | 'pending' | 'approved' | 'rejected';
-  updatedAt: string;
-}
-
-export interface BookingRecord {
-  id: string;
-  userId: string;
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
-  serviceId: string;
-  serviceName: string;
-  subServiceName: string;
-  applianceOrCleaningType: string;
-  applianceBrand?: string;
-  problemDescription: string;
-  photoUrls: string[];
-  addressLabel: string;
-  addressLine: string;
-  city: string;
-  district: string;
-  state: string;
-  landmark: string;
-  pincode: string;
-  preferredDate: string;
-  timeSlot: string;
-  minimumPrice: number;
-  additionalCharges: number;
-  discountAmount: number;
-  promoCode: string;
-  estimatedTotal: number;
-  estimateApproved?: boolean;
-  estimatorBreakdown?: EstimatorBreakdown;
-  extraWorkQuote?: ExtraWorkQuote;
-  status: BookingStatus;
-  assignedTechnicianId?: string;
-  assignedTechnicianEmail?: string;
-  technicianName: string;
-  technicianPhone: string;
-  technicianPhotoUrl?: string;
-  technicianLat?: number | null;
-  technicianLng?: number | null;
-  locationSharingActive?: boolean;
-  locationUpdatedAt?: string;
-  customerLat?: number | null;
-  customerLng?: number | null;
-  paymentStatus: BookingPaymentStatus;
-  paymentMethod?: PaymentMethodId | '';
-  transactionId?: string;
-  receiptNumber?: string;
-  invoiceNumber?: string;
-  partsReplaced?: string;
-  warrantyInfo?: string;
-  warrantyCertificateId?: string;
-  applianceId?: string;
-  memberDiscountAmount?: number;
-  rating: number;
-  reviewText: string;
-  createdAt?: unknown;
-  updatedAt?: unknown;
-  isDemoPreview?: boolean;
-}
-
-export interface ApplianceRecord {
-  id: string;
-  userId: string;
-  name: string;
-  category: ApplianceCategory;
-  brand: string;
-  modelNumber: string;
-  serialNumber?: string;
-  photoUrl?: string;
-  purchaseDate: string;
-  installationDate: string;
-  lastServiceDate: string;
-  nextServiceDate: string;
-  customReminderDate: string;
-  warrantyExpiryDate: string;
-  warrantyDocUrl: string;
-  imageUrl: string;
-  notes: string;
-  remindersEnabled: boolean;
-  createdAt?: unknown;
-  updatedAt?: unknown;
-  isDemoSample?: boolean;
-}
-
-export interface TechnicianProfile {
-  id: string;
-  email: string;
-  fullName: string;
-  phone: string;
-  photoUrl: string;
-  specialisation: string;
-  serviceIds: string[];
-  yearsExperience: number;
-  verifiedByAdmin: boolean;
-  qualifications: string;
-  rating: number;
-  completedCount: number;
-  serviceAreaPincodes: string[];
-  state?: string;
-  district?: string;
-  city?: string;
-  pincode?: string;
-  address?: string;
-  lat?: number | null;
-  lng?: number | null;
-  baseChargeINR?: number;
-  workingHours?: string;
-  availableSlots?: string[];
-  allowsMemberDiscount?: boolean;
-  addedByUid?: string;
-  availabilityStatus: 'available' | 'on_job' | 'offline';
-  updatedAt?: unknown;
-  isDemoSample?: boolean;
-}
-
-export interface WarrantyCertificate {
-  id: string;
-  certificateNumber: string;
-  bookingId: string;
-  userId: string;
-  customerName: string;
-  applianceDetails: string;
-  servicePerformed: string;
-  partsReplaced: string;
-  technicianName: string;
-  startDate: string;
-  expiryDate: string;
-  terms: string;
-  issuedByEmail: string;
-  createdAt?: unknown;
-  isDemoSample?: boolean;
-}
-
-export interface PricingRuleItem {
-  serviceId: string;
-  serviceName: string;
-  inspectionFeeINR: number;
-  installationBaseINR: number;
-  servicingBaseINR: number;
-  repairLabourINR: number;
-  partsEstimateMinINR: number;
-  partsEstimateMaxINR: number;
-  urgentSurchargeINR: number;
-  defaultWarrantyDays: number;
-}
-
-export interface DiagnosisCause {
-  title: string;
-  likelihood: 'High' | 'Medium' | 'Low';
-  explanation: string;
-}
-
-export interface DiagnosisResult {
-  summary: string;
-  severity: 'low' | 'moderate' | 'urgent';
-  likelyCauses: DiagnosisCause[];
-  safetyAdvice: string[];
-  quickChecks: string[];
-  recommendedServiceId: string;
-  recommendedSubService: string;
-  estimatedCostRangeINR: string;
-  shouldAvoidOperating: boolean;
-}
-
 export interface PaymentTransaction {
   id: string;
   userId: string;
   bookingId: string;
-  purpose: 'booking' | 'membership' | 'doctor_appointment';
+  purpose: 'medicine_order' | 'membership' | 'doctor_appointment' | 'booking';
   membershipPlanId: string;
   method: PaymentMethodId;
   serviceCharge: number;
@@ -316,7 +265,7 @@ export interface PaymentTransaction {
   finalAmount: number;
   currency: 'INR';
   status: PaymentTxStatus;
-  gateway: 'razorpay' | 'cash_after_service' | 'pay_at_hospital';
+  gateway: 'razorpay' | 'cash_on_delivery' | 'cash_after_service' | 'pay_at_hospital';
   gatewayOrderId: string;
   gatewayPaymentId: string;
   receiptNumber: string;
@@ -336,14 +285,12 @@ export interface MembershipPlanConfig {
   durationDays: number;
   discountPercent: number;
   priorityBooking: boolean;
-  reducedInspectionFeeINR: number;
+  freeMedicineDelivery: boolean;
+  pharmacyDiscountPercent: number;
   doctorDiscountPercent: number;
   includedDoctorConsultations: number;
   priorityDoctorAccess: boolean;
   providerCoveredFreeConsultation: boolean;
-  acDiscountPercent: number;
-  fridgeWasherDiscountPercent: number;
-  installationDiscountPercent: number;
   renewalTerms: string;
   benefits: string[];
   isActive: boolean;
@@ -378,27 +325,21 @@ export interface CustomerMembership {
   updatedAt?: unknown;
 }
 
+export interface DeliveryFeeConfig {
+  economy: number;
+  standard: number;
+  express: number;
+}
+
 export interface AppConfigData {
   id: string;
   membershipPlans: MembershipPlanConfig[];
   enabledPaymentMethods: PaymentMethodId[];
-  cashAfterServiceEnabled: boolean;
-  reminderIntervalsDays: Record<string, number>;
-  pricingRules?: PricingRuleItem[];
+  cashOnDeliveryEnabled: boolean;
+  freeDeliveryThresholdINR: number;
+  deliveryFees: DeliveryFeeConfig;
   healthCheckupPackages?: HealthCheckupPackageConfig[];
   updatedAt?: unknown;
-}
-
-export interface ServiceReview {
-  id: string;
-  bookingId: string;
-  userId: string;
-  customerName: string;
-  serviceId: string;
-  serviceName: string;
-  rating: number;
-  comment: string;
-  createdAt?: unknown;
 }
 
 export interface PromoOffer {
@@ -428,48 +369,7 @@ export interface AppNotification {
   body: string;
   timeLabel: string;
   unread: boolean;
-  type: 'booking' | 'offer' | 'reminder';
-}
-
-export interface MinimumPriceEntry {
-  serviceLabel: string;
-  startingPrice: number;
-  serviceId: string;
-  subServiceId: string;
-}
-
-export type TechnicianAvailabilityStatus = 'available' | 'limited' | 'unavailable';
-export type AreaRequestStatus = 'waiting' | 'notified' | 'launched';
-
-export interface ServiceArea {
-  pincode: string;
-  state: string;
-  stateCode: string;
-  district: string;
-  city: string;
-  locality: string;
-  supportedServiceIds: string[];
-  isActive: boolean;
-  technicianStatus: TechnicianAvailabilityStatus;
-  technicianCount: number;
-  updatedAt?: unknown;
-}
-
-export interface AreaRequest {
-  id: string;
-  userId: string;
-  pincode: string;
-  state: string;
-  district: string;
-  city: string;
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
-  requestedServiceId: string;
-  requestedServiceName: string;
-  notes: string;
-  status: AreaRequestStatus;
-  createdAt?: unknown;
+  type: 'order' | 'offer' | 'pharmacy' | 'booking';
 }
 
 export type MedicalSpeciality =
@@ -500,6 +400,25 @@ export type ConsultationMode =
 
 export type HospitalOwnershipType = 'Public / Government' | 'Private' | 'Not Verified';
 
+export type HospitalCategory =
+  | 'Government Hospital'
+  | 'Private Hospital'
+  | 'Multispeciality Hospital'
+  | 'Super Speciality Hospital'
+  | 'General Hospital'
+  | 'District Hospital'
+  | 'Taluk Hospital'
+  | 'Community Health Centre'
+  | 'Primary Health Centre'
+  | 'Family Health Centre'
+  | 'Medical College Hospital'
+  | 'Dental Hospital'
+  | "Children's Hospital"
+  | 'Maternity Hospital'
+  | 'Specialty Hospital'
+  | 'Charitable & Trust Hospital'
+  | 'Cooperative Hospital';
+
 export interface KeralaHospital {
   id: string;
   name: string;
@@ -519,6 +438,8 @@ export interface KeralaHospital {
   systemOfMedicine?: string;
   careType?: string;
   ownershipType: HospitalOwnershipType;
+  primaryCategory?: HospitalCategory;
+  categories?: HospitalCategory[];
   imageUrl?: string;
   photoVerified: boolean;
   photoSource?: string;
@@ -526,6 +447,9 @@ export interface KeralaHospital {
   visitingHours: string;
   bedsCount?: number | null;
   detailsVerified?: boolean;
+  verificationSource?: string;
+  verificationDate?: string;
+  registrationNumber?: string;
   sourceDataset?: string;
   isDatasetRecord?: boolean;
   addedByUid?: string;
@@ -633,7 +557,7 @@ export interface DoctorAppointment {
   memberDiscountINR?: number;
   plusDiscountApplied?: boolean;
   priorityApplied?: boolean;
-  paymentStatus?: BookingPaymentStatus;
+  paymentStatus?: PaymentStatus;
   paymentMethod?: PaymentMethodId | '';
   transactionId?: string;
   receiptNumber?: string;

@@ -7,11 +7,18 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
+  KERALA_DISTRICTS,
   KERALA_HOSPITALS,
   VERIFIED_KERALA_DOCTORS,
   buildDoctorSlots,
   getHospitalById,
 } from './src/data/keralaDoctors.ts';
+import {
+  DEFAULT_MEDICINES,
+  VERIFIED_AMBULANCE_SERVICES,
+  VERIFIED_PHARMACIES,
+} from './src/data/pharmacyCatalog.ts';
+import { VERIFIED_DIAGNOSTIC_CENTRES } from './src/data/diagnosticsCatalog.ts';
 import {
   ALL_MEDICAL_SPECIALITIES,
   analyzeDoctorConcern,
@@ -165,13 +172,8 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   }
 }
 
-function getRazorpayCredentials(): { keyId: string; keySecret: string } | null {
-  const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-  const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-  if (!keyId || !keySecret || keyId === 'MY_RAZORPAY_KEY_ID') {
-    return null;
-  }
-  return { keyId, keySecret };
+function getSimulatedPaymentMode(): boolean {
+  return true;
 }
 
 function getGeminiApiKey(): string | null {
@@ -334,7 +336,7 @@ async function startServer() {
       const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}&addressdetails=1`;
       const nomRes = await fetch(nomUrl, {
         headers: {
-          'User-Agent': 'SERVEON-India-LocationFinder/1.0',
+          'User-Agent': 'MEDICARE-PLUS-India-LocationFinder/1.0',
           'Accept-Language': 'en',
         },
       });
@@ -442,15 +444,15 @@ async function startServer() {
     }
 
     const promptText = [
-      `You are a senior Indian home-appliance diagnostic engineer for SERVEON.`,
+      `You are a senior Indian home-appliance diagnostic engineer for MEDICARE PLUS.`,
       `Analyze this household issue accurately, conservatively, and safely for an Indian homeowner.`,
       `Appliance: ${appliance}`,
       `Selected symptoms: ${symptoms.length > 0 ? symptoms.join(', ') : 'None specified'}`,
       `Customer description: ${description || 'None provided'}`,
       `Additional details (brand/age/noise/error code): ${additionalDetails || 'None provided'}`,
       imageDataUrl ? `An appliance/fault photo is attached; examine visual clues carefully without overclaiming what is not clearly visible.` : '',
-      `Allowed SERVEON serviceId values: washing-machine, air-conditioner, refrigerator, cctv, fan, air-cooler, tv-installation, microwave, dishwasher, water-purifier.`,
-      `Provide practical, non-alarmist causes, clear safety advice (e.g., switch off MCB/unplug before inspection — do not instruct unsafe DIY high-voltage or refrigerant repairs), recommended SERVEON inspection/service name, urgency level, and a typical Indian residential parts/repair cost guidance range in INR (clearly marked as preliminary guidance pending physical inspection).`,
+      `Allowed MEDICARE PLUS serviceId values: washing-machine, air-conditioner, refrigerator, cctv, fan, air-cooler, tv-installation, microwave, dishwasher, water-purifier.`,
+      `Provide practical, non-alarmist causes, clear safety advice (e.g., switch off MCB/unplug before inspection — do not instruct unsafe DIY high-voltage or refrigerant repairs), recommended MEDICARE PLUS inspection/service name, urgency level, and a typical Indian residential parts/repair cost guidance range in INR (clearly marked as preliminary guidance pending physical inspection).`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -543,7 +545,7 @@ async function startServer() {
         configured: true,
         diagnosis: parsed,
         disclaimer:
-          'Preliminary AI-assisted triage based on customer inputs and any uploaded photo. Visual/AI checks cannot guarantee exact internal component failure; a certified SERVEON technician confirms the final root cause and quote upon physical inspection.',
+          'Preliminary AI-assisted triage based on customer inputs and any uploaded photo. Visual/AI checks cannot guarantee exact internal component failure; a certified MEDICARE PLUS technician confirms the final root cause and quote upon physical inspection.',
       });
     } catch (err) {
       res.status(502).json({
@@ -867,7 +869,7 @@ async function startServer() {
     });
 
     const systemInstruction = [
-      'You are the SERVEON Medical Care Navigation Assistant for verified doctors and real hospitals across all 14 districts of Kerala, India.',
+      'You are the MEDICARE PLUS Medical Care Navigation Assistant for verified doctors and real hospitals across all 14 districts of Kerala, India.',
       'Your ONLY job is to understand which medical speciality a customer needs (in English, Malayalam Unicode, or Manglish) and match them ONLY to credential-verified doctors from the provided VERIFIED_KERALA_DOCTORS catalog.',
       '',
       'ALL 20 SUPPORTED MEDICAL SPECIALITIES:',
@@ -1085,35 +1087,675 @@ async function startServer() {
     }
   });
 
-  app.get('/api/payments/config', (_req, res) => {
-    const creds = getRazorpayCredentials();
-    const mode = creds
-      ? creds.keyId.startsWith('rzp_test_')
-        ? 'test'
-        : 'live'
-      : 'unconfigured';
-    res.json({
-      gateway: 'razorpay',
-      configured: Boolean(creds),
-      mode,
-      keyId: creds?.keyId || null,
-    });
-  });
+  interface VoiceAssistantMedicineSnapshot {
+    id: string;
+    name: string;
+    genericComposition: string;
+    category: string;
+    sellingPrice: number;
+    mrp: number;
+    inStock: boolean;
+    stockQty: number;
+    prescriptionRequired: boolean;
+    pharmacyName: string;
+  }
 
-  app.post('/api/payments/create-order', requireAuth, async (req: AuthedRequest, res: Response) => {
-    const creds = getRazorpayCredentials();
-    if (!creds) {
-      res.status(503).json({
-        configured: false,
-        error:
-          'Online payment gateway is not configured yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Environment Secrets to process real UPI and card payments.',
-      });
+  interface VoiceAssistantOrderSnapshot {
+    id: string;
+    status: string;
+    totalPayableINR: number;
+    itemCount: number;
+    etaLabel?: string;
+  }
+
+  function detectMalayalamInput(text: string, preferredLang: string): 'en' | 'ml' {
+    if (/[\u0D00-\u0D7F]/.test(text)) return 'ml';
+    return preferredLang === 'ml' ? 'ml' : 'en';
+  }
+
+  function extractDistrictMatch(text: string): string {
+    const lower = text.toLowerCase();
+    const aliases: Record<string, string> = {
+      kochi: 'Ernakulam',
+      cochin: 'Ernakulam',
+      ernakulam: 'Ernakulam',
+      trivandrum: 'Thiruvananthapuram',
+      thiruvananthapuram: 'Thiruvananthapuram',
+      calicut: 'Kozhikode',
+      kozhikode: 'Kozhikode',
+      thrissur: 'Thrissur',
+      trichur: 'Thrissur',
+      kottayam: 'Kottayam',
+      kollam: 'Kollam',
+      alappuzha: 'Alappuzha',
+      alleppey: 'Alappuzha',
+      kannur: 'Kannur',
+      palakkad: 'Palakkad',
+      malappuram: 'Malappuram',
+      idukki: 'Idukki',
+      wayanad: 'Wayanad',
+      kasaragod: 'Kasaragod',
+      pathanamthitta: 'Pathanamthitta',
+      'കൊച്ചി': 'Ernakulam',
+      'എറണാകുളം': 'Ernakulam',
+      'തിരുവനന്തപുരം': 'Thiruvananthapuram',
+      'കോഴിക്കോട്': 'Kozhikode',
+      'തൃശ്ശൂർ': 'Thrissur',
+      'കോട്ടയം': 'Kottayam',
+    };
+    for (const [k, dist] of Object.entries(aliases)) {
+      if (lower.includes(k)) return dist;
+    }
+    return '';
+  }
+
+  function buildDeterministicVoiceAssistantReply(params: {
+    transcript: string;
+    preferredLang: string;
+    medicines: VoiceAssistantMedicineSnapshot[];
+    recentOrders: VoiceAssistantOrderSnapshot[];
+    hospitalsCount: number;
+  }) {
+    const { transcript, preferredLang, medicines, recentOrders, hospitalsCount } = params;
+    const lower = transcript.toLowerCase();
+    const lang = detectMalayalamInput(transcript, preferredLang);
+    const district = extractDistrictMatch(transcript);
+    const mlEmergencyKw = /(നെഞ്ചുവേദന|ശ്വാസംമുട്ടൽ|ശ്വാസം മുട്ടൽ|ബോധക്ഷയം|അപകടം|രക്തസ്രാവം)/i.test(
+      transcript
+    );
+    const routing = analyzeDoctorConcern(transcript);
+
+    if (routing.intentMode === 'emergency' || mlEmergencyKw) {
+      const msgEn =
+        'This sounds like an urgent medical emergency. Please call India Emergency 112 or Kerala 108 Ambulance immediately, or go to the nearest casualty hospital.';
+      const msgMl =
+        'ഇത് അടിയന്തര വൈദ്യസഹായം ആവശ്യമുള്ള സാഹചര്യമാണ്. ദയവായി ഉടൻ 112 അല്ലെങ്കിൽ 108 ആംബുലൻസ് നമ്പറിൽ വിളിക്കുക.';
+      return {
+        assistantMessage: lang === 'ml' ? msgMl : msgEn,
+        spokenMessage: lang === 'ml' ? msgMl : msgEn,
+        language: lang,
+        isEmergency: true,
+        intent: 'open_emergency',
+        navigationTarget: 'emergency',
+        searchQuery: '',
+        categoryFilter: 'All',
+        doctorSpeciality: '',
+        districtFilter: district,
+        matchedMedicineIds: [] as string[],
+        requiresConfirmation: false,
+      };
+    }
+
+    if (/(ambulance|casualty|emergency|112|108|ആംബുലൻസ്|അത്യാഹിത|എമർജൻസി)/i.test(lower)) {
+      const count = VERIFIED_AMBULANCE_SERVICES.length;
+      const msgEn = `Opening Emergency & Ambulance Help with ${count} verified emergency contacts and nearby casualty hospitals. Dial 112 immediately for urgent emergencies.`;
+      const msgMl = `പരിശോധിച്ച ${count} ആംബുലൻസ് സേവനങ്ങളും അത്യാഹിത ആശുപത്രി വിവരങ്ങളും തുറക്കുന്നു. അടിയന്തര സാഹചര്യങ്ങളിൽ ഉടൻ 112 വിളിക്കുക.`;
+      return {
+        assistantMessage: lang === 'ml' ? msgMl : msgEn,
+        spokenMessage: lang === 'ml' ? msgMl : msgEn,
+        language: lang,
+        isEmergency: true,
+        intent: 'open_emergency',
+        navigationTarget: 'emergency',
+        searchQuery: '',
+        categoryFilter: 'All',
+        doctorSpeciality: '',
+        districtFilter: district,
+        matchedMedicineIds: [] as string[],
+        requiresConfirmation: false,
+      };
+    }
+
+    if (
+      /(track|my order|order status|delivery status|ഓർഡർ|ട്രാക്ക്|ഡെലിവറി)/i.test(lower) &&
+      !/(order paracetamol|order medicine|buy |add |മരുന്ന് ഓർഡർ)/i.test(lower)
+    ) {
+      const latest = recentOrders[0];
+      const msgEn = latest
+        ? `Opening your Orders tracker. Your latest order ${latest.id} (${latest.itemCount} item(s), ₹${latest.totalPayableINR}) is currently "${latest.status.replace(/_/g, ' ')}".`
+        : 'Opening your Orders tracker. Sign in to view live 5-stage medicine delivery progress and pharmacist prescription approvals.';
+      const msgMl = latest
+        ? `നിങ്ങളുടെ ഓർഡർ ട്രാക്കർ തുറക്കുന്നു. ഏറ്റവും പുതിയ ഓർഡർ ${latest.id} (₹${latest.totalPayableINR}) നിലവിൽ "${latest.status.replace(/_/g, ' ')}" ഘട്ടത്തിലാണ്.`
+        : 'നിങ്ങളുടെ ഓർഡർ ട്രാക്കർ തുറക്കുന്നു. ഓർഡറുകളുടെ തത്സമയ നില കാണാൻ ദയവായി സൈൻ ഇൻ ചെയ്യുക.';
+      return {
+        assistantMessage: lang === 'ml' ? msgMl : msgEn,
+        spokenMessage: lang === 'ml' ? msgMl : msgEn,
+        language: lang,
+        isEmergency: false,
+        intent: 'open_orders',
+        navigationTarget: 'orders',
+        searchQuery: '',
+        categoryFilter: 'All',
+        doctorSpeciality: '',
+        districtFilter: '',
+        matchedMedicineIds: [] as string[],
+        requiresConfirmation: false,
+      };
+    }
+
+    if (
+      /(blood test|laboratory|diagnostic|lab |labs|x-ray|xray|mri|ct scan|ultrasound|scan centre|രക്തപരിശോധന|ലാബ്|സ്കാൻ)/i.test(
+        lower
+      )
+    ) {
+      const labQuery = lower.includes('blood') || lower.includes('രക്ത') ? 'Blood Tests' : '';
+      const count = VERIFIED_DIAGNOSTIC_CENTRES.length;
+      const msgEn = `Opening Laboratory & Scan Centres with ${count} verified NABL/NABH diagnostic centres across Kerala for blood tests, X-Ray, CT, and MRI.`;
+      const msgMl = `രക്തപരിശോധന, X-Ray, CT, MRI എന്നിവയ്ക്കായി കേരളത്തിലെ ${count} അംഗീകൃത ലബോറട്ടറികളും സ്കാൻ സെന്ററുകളും തുറക്കുന്നു.`;
+      return {
+        assistantMessage: lang === 'ml' ? msgMl : msgEn,
+        spokenMessage: lang === 'ml' ? msgMl : msgEn,
+        language: lang,
+        isEmergency: false,
+        intent: 'open_labs',
+        navigationTarget: 'labs',
+        searchQuery: labQuery,
+        categoryFilter: 'All',
+        doctorSpeciality: '',
+        districtFilter: district,
+        matchedMedicineIds: [] as string[],
+        requiresConfirmation: false,
+      };
+    }
+
+    if (/(health package|checkup|check-up|preventive|ഹെൽത്ത് പാക്കേജ്|ചെക്കപ്പ്)/i.test(lower)) {
+      const msgEn =
+        'Opening preventive Health Packages with transparent regular and MEDICARE PLUS member rates.';
+      const msgMl = 'പ്രിവന്റീവ് ഹെൽത്ത് ചെക്കപ്പ് പാക്കേജുകൾ തുറക്കുന്നു.';
+      return {
+        assistantMessage: lang === 'ml' ? msgMl : msgEn,
+        spokenMessage: lang === 'ml' ? msgMl : msgEn,
+        language: lang,
+        isEmergency: false,
+        intent: 'open_packages',
+        navigationTarget: 'packages',
+        searchQuery: '',
+        categoryFilter: 'All',
+        doctorSpeciality: '',
+        districtFilter: '',
+        matchedMedicineIds: [] as string[],
+        requiresConfirmation: false,
+      };
+    }
+
+    const stopWords = new Set([
+      'order',
+      'buy',
+      'get',
+      'find',
+      'search',
+      'show',
+      'need',
+      'want',
+      'open',
+      'medicine',
+      'medicines',
+      'pharmacy',
+      'please',
+      'can',
+      'you',
+      'for',
+      'me',
+      'a',
+      'an',
+      'the',
+      'to',
+      'tablets',
+      'tablet',
+      'വേണം',
+      'മരുന്ന്',
+      'ഓർഡർ',
+      'ഫാർമസി',
+    ]);
+    const tokens = lower
+      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !stopWords.has(t));
+
+    const mlTermMap: Record<string, string> = {
+      'പാരസെറ്റമോൾ': 'paracetamol',
+      'പനി': 'paracetamol',
+      'ചുമ': 'cough',
+      'വയറിളക്കം': 'ors',
+      'അസിഡിറ്റി': 'omeprazole',
+      'തെർമോമീറ്റർ': 'thermometer',
+      'ഓക്സിമീറ്റർ': 'oximeter',
+    };
+    const expandedTokens = [...tokens];
+    for (const [k, v] of Object.entries(mlTermMap)) {
+      if (transcript.includes(k)) expandedTokens.push(v);
+    }
+
+    const matchedMeds = medicines.filter((m) =>
+      expandedTokens.some(
+        (tok) =>
+          m.name.toLowerCase().includes(tok) ||
+          m.genericComposition.toLowerCase().includes(tok) ||
+          m.category.toLowerCase().includes(tok)
+      )
+    );
+
+    const isOrderIntent = /(order|buy|add to cart|വേണം|ഓർഡർ|വാങ്ങ)/i.test(lower);
+    const isPharmacyIntent =
+      matchedMeds.length > 0 ||
+      /(medicine|pharmacy|paracetamol|panadol|tablet|syrup|prescription|മരുന്ന്|ഫാർമസി)/i.test(lower);
+
+    if (isPharmacyIntent) {
+      const topMeds = matchedMeds.slice(0, 3);
+      const searchQ =
+        expandedTokens.find((tok) =>
+          medicines.some(
+            (m) =>
+              m.name.toLowerCase().includes(tok) ||
+              m.genericComposition.toLowerCase().includes(tok)
+          )
+        ) || '';
+
+      if (topMeds.length > 0) {
+        const namesList = topMeds
+          .map((m) => `${m.name} (₹${m.sellingPrice}, ${m.inStock ? 'In stock' : 'Out of stock'})`)
+          .join('; ');
+        const msgEn = isOrderIntent
+          ? `I found ${topMeds.length} verified medicine option(s): ${namesList}. Please confirm below before I add an item to your cart — I never place orders without your confirmation.`
+          : `Opening MEDICARE PLUS Pharmacy filtered for "${searchQ || topMeds[0].name}". Verified options include: ${namesList}.`;
+        const msgMl = isOrderIntent
+          ? `പരിശോധിച്ച ${topMeds.length} മരുന്നുകൾ കണ്ടെത്തി: ${namesList}. നിങ്ങളുടെ അനുമതിയില്ലാതെ ഓർഡർ ചെയ്യില്ല — കാർട്ടിലേക്ക് ചേർക്കാൻ താഴെ Confirm ചെയ്യുക.`
+          : `"${searchQ || topMeds[0].name}" എന്നതിനുള്ള പരിശോധിച്ച മരുന്നുകൾ ഫാർമസിയിൽ തുറക്കുന്നു: ${namesList}.`;
+
+        return {
+          assistantMessage: lang === 'ml' ? msgMl : msgEn,
+          spokenMessage: lang === 'ml' ? msgMl : msgEn,
+          language: lang,
+          isEmergency: false,
+          intent: 'open_pharmacy',
+          navigationTarget: 'pharmacy',
+          searchQuery: searchQ || topMeds[0].name,
+          categoryFilter: 'All',
+          doctorSpeciality: '',
+          districtFilter: '',
+          matchedMedicineIds: topMeds.map((m) => m.id),
+          requiresConfirmation: isOrderIntent,
+        };
+      }
+
+      const msgEn = searchQ
+        ? `I could not find "${searchQ}" in our current verified pharmacy stock. Opening MEDICARE PLUS Pharmacy so you can browse available medicines.`
+        : 'Opening MEDICARE PLUS Pharmacy where you can search verified OTC & prescription medicines or upload your doctor prescription.';
+      const msgMl =
+        'പരിശോധിച്ച മരുന്നുകളുടെ പട്ടികയും പ്രിസ്ക്രിപ്ഷൻ അപ്‌ലോഡ് സൗകര്യവും ഉള്ള MEDICARE PLUS ഫാർമസി തുറക്കുന്നു.';
+      return {
+        assistantMessage: lang === 'ml' ? msgMl : msgEn,
+        spokenMessage: lang === 'ml' ? msgMl : msgEn,
+        language: lang,
+        isEmergency: false,
+        intent: 'open_pharmacy',
+        navigationTarget: 'pharmacy',
+        searchQuery: '',
+        categoryFilter: 'All',
+        doctorSpeciality: '',
+        districtFilter: '',
+        matchedMedicineIds: [] as string[],
+        requiresConfirmation: false,
+      };
+    }
+
+    if (/(hospital|hospitals|clinic|nearby hospital|ആശുപത്രി|ഹോസ്പിറ്റൽ)/i.test(lower)) {
+      const distLabel = district || 'all 14 Kerala districts';
+      const msgEn = `Opening the verified Hospital Directory across ${distLabel} (${hospitalsCount.toLocaleString('en-IN')} listed hospitals with phone numbers, casualty details, and locations).`;
+      const msgMl = `${district || 'കേരളത്തിലെ 14 ജില്ലകളിലെയും'} പരിശോധിച്ച ആശുപത്രികളുടെ വിവരങ്ങൾ തുറക്കുന്നു.`;
+      return {
+        assistantMessage: lang === 'ml' ? msgMl : msgEn,
+        spokenMessage: lang === 'ml' ? msgMl : msgEn,
+        language: lang,
+        isEmergency: false,
+        intent: 'open_hospitals',
+        navigationTarget: 'hospitals',
+        searchQuery: '',
+        categoryFilter: 'All',
+        doctorSpeciality: '',
+        districtFilter: district,
+        matchedMedicineIds: [] as string[],
+        requiresConfirmation: false,
+      };
+    }
+
+    if (
+      routing.detectedSpeciality ||
+      /(doctor|specialist|physician|dermatolog|cardiolog|dentist|pediatric|orthoped|ent|gynecolog|ophthalmolog|ഡോക്ടർ|സ്പെഷ്യലിസ്റ്റ്|ചർമ്മ)/i.test(
+        lower
+      )
+    ) {
+      const spec = routing.detectedSpeciality || 'General Medicine';
+      const docCount = VERIFIED_KERALA_DOCTORS.filter((d) => d.speciality === spec).length;
+      const msgEn = `Opening Doctors directory filtered for ${spec} (${docCount} verified specialist(s) available for in-person or video consultation). Note: I help find doctors and never diagnose conditions.`;
+      const msgMl = `${spec} വിഭാഗത്തിലെ പരിശോധിച്ച ${docCount} ഡോക്ടർമാരുടെ പട്ടിക തുറക്കുന്നു. ഇത് രോഗനിർണയത്തിന് പകരമല്ല.`;
+      return {
+        assistantMessage: lang === 'ml' ? msgMl : msgEn,
+        spokenMessage: lang === 'ml' ? msgMl : msgEn,
+        language: lang,
+        isEmergency: false,
+        intent: 'open_doctors',
+        navigationTarget: 'doctors',
+        searchQuery: '',
+        categoryFilter: 'All',
+        doctorSpeciality: spec,
+        districtFilter: district,
+        matchedMedicineIds: [] as string[],
+        requiresConfirmation: false,
+      };
+    }
+
+    const msgEn =
+      'I can help you search or order verified medicines, find nearby hospitals across Kerala, find specialist doctors, locate blood test laboratories, view ambulance contacts, or track your medicine orders.';
+    const msgMl =
+      'മരുന്നുകൾ തിരയാനും ഓർഡർ ചെയ്യാനും, അടുത്തുള്ള ആശുപത്രികൾ, ഡോക്ടർമാർ, രക്തപരിശോധന ലാബുകൾ, ആംബുലൻസ് നമ്പറുകൾ, ഓർഡർ ട്രാക്കിംഗ് എന്നിവ കണ്ടെത്താനും ഞാൻ സഹായിക്കാം.';
+    return {
+      assistantMessage: lang === 'ml' ? msgMl : msgEn,
+      spokenMessage: lang === 'ml' ? msgMl : msgEn,
+      language: lang,
+      isEmergency: false,
+      intent: 'general_help',
+      navigationTarget: 'none',
+      searchQuery: '',
+      categoryFilter: 'All',
+      doctorSpeciality: '',
+      districtFilter: '',
+      matchedMedicineIds: [] as string[],
+      requiresConfirmation: false,
+    };
+  }
+
+  app.post('/api/voice-assistant', async (req: Request, res: Response) => {
+    const body = req.body as {
+      transcript?: unknown;
+      language?: unknown;
+      medicines?: unknown;
+      hospitalsCount?: unknown;
+      recentOrders?: unknown;
+    };
+
+    const transcript =
+      typeof body.transcript === 'string' ? body.transcript.trim().slice(0, 500) : '';
+    const preferredLang = body.language === 'ml' ? 'ml' : 'en';
+    const hospitalsCount =
+      typeof body.hospitalsCount === 'number' && Number.isFinite(body.hospitalsCount)
+        ? body.hospitalsCount
+        : KERALA_HOSPITALS.length;
+
+    if (!transcript) {
+      res.status(400).json({ error: 'Please speak or type a request.' });
       return;
     }
 
+    const clientMedicines: VoiceAssistantMedicineSnapshot[] = Array.isArray(body.medicines)
+      ? body.medicines
+          .filter(
+            (m): m is VoiceAssistantMedicineSnapshot =>
+              Boolean(m) &&
+              typeof m === 'object' &&
+              typeof (m as { id?: unknown }).id === 'string' &&
+              typeof (m as { name?: unknown }).name === 'string'
+          )
+          .slice(0, 60)
+      : DEFAULT_MEDICINES.map((m) => ({
+          id: m.id,
+          name: m.name,
+          genericComposition: m.genericComposition,
+          category: m.category,
+          sellingPrice: m.sellingPrice,
+          mrp: m.mrp,
+          inStock: m.inStock,
+          stockQty: m.stockQty,
+          prescriptionRequired: m.prescriptionRequired,
+          pharmacyName: m.pharmacyName,
+        }));
+
+    const recentOrders: VoiceAssistantOrderSnapshot[] = Array.isArray(body.recentOrders)
+      ? body.recentOrders
+          .filter(
+            (o): o is VoiceAssistantOrderSnapshot =>
+              Boolean(o) &&
+              typeof o === 'object' &&
+              typeof (o as { id?: unknown }).id === 'string'
+          )
+          .slice(0, 10)
+      : [];
+
+    const fallback = buildDeterministicVoiceAssistantReply({
+      transcript,
+      preferredLang,
+      medicines: clientMedicines,
+      recentOrders,
+      hospitalsCount,
+    });
+
+    if (fallback.isEmergency && analyzeDoctorConcern(transcript).intentMode === 'emergency') {
+      res.json(fallback);
+      return;
+    }
+
+    const apiKey = getGeminiApiKey();
+    if (!apiKey) {
+      res.json(fallback);
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const compactDoctors = VERIFIED_KERALA_DOCTORS.filter(
+        (d) =>
+          !fallback.doctorSpeciality ||
+          d.speciality === fallback.doctorSpeciality ||
+          (fallback.districtFilter && d.district === fallback.districtFilter)
+      )
+        .slice(0, 20)
+        .map((d) => ({
+          name: d.fullName,
+          speciality: d.speciality,
+          district: d.district,
+        }));
+
+      const groundedContext = {
+        pharmaciesCount: VERIFIED_PHARMACIES.length,
+        medicines: clientMedicines.map((m) => ({
+          id: m.id,
+          name: m.name,
+          composition: m.genericComposition,
+          category: m.category,
+          priceINR: m.sellingPrice,
+          mrpINR: m.mrp,
+          inStock: m.inStock,
+          rxRequired: m.prescriptionRequired,
+        })),
+        hospitalsCount,
+        supportedDistricts: KERALA_DISTRICTS,
+        supportedDoctorSpecialities: ALL_MEDICAL_SPECIALITIES,
+        verifiedDoctorsSample: compactDoctors,
+        verifiedLabs: VERIFIED_DIAGNOSTIC_CENTRES.slice(0, 12).map((l) => ({
+          name: l.name,
+          district: l.district,
+          modalities: l.modalities,
+        })),
+        recentOrders,
+      };
+
+      const systemInstruction = [
+        'You are the MEDICARE PLUS Healthcare & Pharmacy AI Voice Assistant for Kerala, India.',
+        'You understand natural spoken & typed requests in BOTH English and Malayalam (including Manglish).',
+        'Reply in the same language as the user (Malayalam if user spoke/wrote Malayalam or preferred language is ml; otherwise English).',
+        'Keep responses concise (1-2 clear sentences suitable for voice read-aloud).',
+        '',
+        'STRICT SAFETY & FACTUAL GROUNDING RULES:',
+        '1. ONLY reference verified medicines, prices, stock, doctors, labs, and orders provided in GROUNDED_APP_DATA. NEVER invent medicines, stock, prices, doctors, hospitals, or claim an ambulance has been dispatched.',
+        '2. NEVER diagnose diseases or prescribe medicines/dosages.',
+        '3. EMERGENCY TRIAGE: If user mentions chest pain, breathing distress, stroke, unconsciousness, severe bleeding, or immediate crisis, set isEmergency=true, intent="open_emergency", navigationTarget="emergency", and tell them to call 112 (or 108) immediately.',
+        '4. CONFIRMATION RULE: When user asks to order or buy a medicine, match real medicine ID(s) into matchedMedicineIds and set requiresConfirmation=true, asking for explicit user confirmation before adding to cart.',
+        '5. If a requested medicine is NOT in medicines list, honestly state it is not currently in the verified pharmacy catalogue.',
+      ].join('\n');
+
+      const promptText = [
+        `User language preference: ${preferredLang}`,
+        `User voice/text request: "${transcript}"`,
+        `GROUNDED_APP_DATA (JSON):\n${JSON.stringify(groundedContext)}`,
+      ].join('\n\n');
+
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: promptText,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                assistantMessage: { type: Type.STRING },
+                spokenMessage: { type: Type.STRING },
+                language: { type: Type.STRING, enum: ['en', 'ml'] },
+                isEmergency: { type: Type.BOOLEAN },
+                intent: {
+                  type: Type.STRING,
+                  enum: [
+                    'open_pharmacy',
+                    'open_hospitals',
+                    'open_doctors',
+                    'open_emergency',
+                    'open_labs',
+                    'open_packages',
+                    'open_orders',
+                    'general_help',
+                  ],
+                },
+                navigationTarget: {
+                  type: Type.STRING,
+                  enum: [
+                    'home',
+                    'pharmacy',
+                    'hospitals',
+                    'doctors',
+                    'emergency',
+                    'labs',
+                    'packages',
+                    'orders',
+                    'none',
+                  ],
+                },
+                searchQuery: { type: Type.STRING },
+                doctorSpeciality: { type: Type.STRING },
+                districtFilter: { type: Type.STRING },
+                matchedMedicineIds: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                requiresConfirmation: { type: Type.BOOLEAN },
+              },
+              required: [
+                'assistantMessage',
+                'spokenMessage',
+                'language',
+                'isEmergency',
+                'intent',
+                'navigationTarget',
+                'searchQuery',
+                'doctorSpeciality',
+                'districtFilter',
+                'matchedMedicineIds',
+                'requiresConfirmation',
+              ],
+            },
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Voice assistant Gemini timeout')), 8000)
+        ),
+      ]);
+
+      const raw = response.text;
+      if (!raw) {
+        res.json(fallback);
+        return;
+      }
+
+      const parsed = JSON.parse(raw) as {
+        assistantMessage: string;
+        spokenMessage: string;
+        language: 'en' | 'ml';
+        isEmergency: boolean;
+        intent: string;
+        navigationTarget: string;
+        searchQuery: string;
+        doctorSpeciality: string;
+        districtFilter: string;
+        matchedMedicineIds: string[];
+        requiresConfirmation: boolean;
+      };
+
+      const validMedIds = new Set(clientMedicines.map((m) => m.id));
+      const safeMedIds = Array.isArray(parsed.matchedMedicineIds)
+        ? parsed.matchedMedicineIds.filter((id) => validMedIds.has(id)).slice(0, 3)
+        : fallback.matchedMedicineIds;
+
+      const safeSpeciality = ALL_MEDICAL_SPECIALITIES.includes(
+        parsed.doctorSpeciality as MedicalSpeciality
+      )
+        ? parsed.doctorSpeciality
+        : fallback.doctorSpeciality;
+
+      const safeDistrict = KERALA_DISTRICTS.includes(parsed.districtFilter)
+        ? parsed.districtFilter
+        : fallback.districtFilter;
+
+      res.json({
+        assistantMessage: parsed.assistantMessage || fallback.assistantMessage,
+        spokenMessage: parsed.spokenMessage || parsed.assistantMessage || fallback.spokenMessage,
+        language: parsed.language === 'ml' ? 'ml' : 'en',
+        isEmergency: Boolean(parsed.isEmergency || fallback.isEmergency),
+        intent: parsed.intent || fallback.intent,
+        navigationTarget: parsed.navigationTarget || fallback.navigationTarget,
+        searchQuery: (parsed.searchQuery || fallback.searchQuery || '').slice(0, 100),
+        categoryFilter: 'All',
+        doctorSpeciality: safeSpeciality,
+        districtFilter: safeDistrict,
+        matchedMedicineIds: safeMedIds,
+        requiresConfirmation: Boolean(parsed.requiresConfirmation),
+      });
+    } catch {
+      res.json(fallback);
+    }
+  });
+
+  const issuedPaymentOrders = new Map<
+    string,
+    {
+      uid: string;
+      amountPaise: number;
+      purpose: string;
+      referenceId: string;
+      verified: boolean;
+      paymentId?: string;
+    }
+  >();
+  const verifiedReferenceKeys = new Set<string>();
+
+  app.get('/api/payments/config', (_req, res) => {
+    res.json({
+      gateway: 'internal_simulated',
+      configured: getSimulatedPaymentMode(),
+      mode: 'simulated',
+      keyId: null,
+    });
+  });
+
+  app.post('/api/payments/create-order', requireAuth, (req: AuthedRequest, res: Response) => {
     const body = req.body as {
       amountINR?: unknown;
-      receipt?: unknown;
       purpose?: unknown;
       referenceId?: unknown;
     };
@@ -1123,96 +1765,88 @@ async function startServer() {
       return;
     }
 
-    const amountPaise = Math.round(amountINR * 100);
-    const receipt = String(body.receipt || `SRV_${Date.now()}`).slice(0, 40);
-    const basicAuth = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64');
+    const uid = req.firebaseUser?.uid || '';
+    const purpose = String(body.purpose || 'booking').slice(0, 40);
+    const referenceId = String(body.referenceId || '').trim().slice(0, 64);
 
-    try {
-      const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${basicAuth}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          amount: amountPaise,
-          currency: 'INR',
-          receipt,
-          notes: {
-            uid: req.firebaseUser?.uid || '',
-            purpose: String(body.purpose || 'booking').slice(0, 40),
-            referenceId: String(body.referenceId || '').slice(0, 64),
-          },
-        }),
+    if (
+      (purpose === 'medicine_order' || purpose === 'booking' || purpose === 'doctor_appointment') &&
+      referenceId &&
+      verifiedReferenceKeys.has(`${uid}:${purpose}:${referenceId}`)
+    ) {
+      res.status(409).json({
+        duplicate: true,
+        error: 'Payment has already been verified for this booking. Duplicate payment blocked.',
       });
-
-      const rzpData = (await rzpRes.json()) as {
-        id?: string;
-        amount?: number;
-        currency?: string;
-        error?: { description?: string };
-      };
-
-      if (!rzpRes.ok || !rzpData.id) {
-        res.status(502).json({
-          error: rzpData.error?.description || 'Failed to create payment order with gateway.',
-        });
-        return;
-      }
-
-      res.json({
-        configured: true,
-        keyId: creds.keyId,
-        orderId: rzpData.id,
-        amount: rzpData.amount,
-        currency: rzpData.currency || 'INR',
-      });
-    } catch {
-      res.status(502).json({ error: 'Unable to reach Razorpay payment gateway.' });
+      return;
     }
+
+    const amountPaise = Math.round(amountINR * 100);
+    const orderId = `SIM_ORD_${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
+
+    issuedPaymentOrders.set(orderId, {
+      uid,
+      amountPaise,
+      purpose,
+      referenceId,
+      verified: false,
+    });
+
+    res.json({
+      configured: true,
+      orderId,
+      amount: amountPaise,
+      currency: 'INR',
+    });
   });
 
   app.post('/api/payments/verify', requireAuth, (req: AuthedRequest, res: Response) => {
-    const creds = getRazorpayCredentials();
-    if (!creds) {
-      res.status(503).json({
-        verified: false,
-        error: 'Payment gateway secrets are not configured on the server.',
-      });
-      return;
-    }
-
     const body = req.body as {
-      razorpay_order_id?: unknown;
-      razorpay_payment_id?: unknown;
-      razorpay_signature?: unknown;
+      orderId?: unknown;
+      paymentId?: unknown;
     };
 
-    const orderId = typeof body.razorpay_order_id === 'string' ? body.razorpay_order_id.trim() : '';
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
     const paymentId =
-      typeof body.razorpay_payment_id === 'string' ? body.razorpay_payment_id.trim() : '';
-    const signature =
-      typeof body.razorpay_signature === 'string' ? body.razorpay_signature.trim() : '';
+      typeof body.paymentId === 'string' && body.paymentId.trim()
+        ? body.paymentId.trim()
+        : `SIM_PAY_${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
 
-    if (!orderId || !paymentId || !signature) {
-      res.status(400).json({ verified: false, error: 'Incomplete payment verification payload.' });
+    if (!orderId) {
+      res.status(400).json({ verified: false, error: 'Order reference is required.' });
       return;
     }
 
-    const expectedHex = crypto
-      .createHmac('sha256', creds.keySecret)
-      .update(`${orderId}|${paymentId}`)
-      .digest('hex');
-
-    const sigBuf = Buffer.from(signature, 'utf8');
-    const expBuf = Buffer.from(expectedHex, 'utf8');
-
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-      res.status(400).json({
+    const orderRecord = issuedPaymentOrders.get(orderId);
+    if (orderRecord && orderRecord.uid !== req.firebaseUser?.uid) {
+      res.status(403).json({
         verified: false,
-        error: 'Payment signature verification failed.',
+        error: 'Order ownership mismatch.',
       });
       return;
+    }
+    if (orderRecord?.verified) {
+      res.status(409).json({
+        verified: false,
+        duplicate: true,
+        error: 'This payment has already been completed. Duplicate payment prevented.',
+      });
+      return;
+    }
+
+    if (orderRecord) {
+      orderRecord.verified = true;
+      orderRecord.paymentId = paymentId;
+      if (
+        (orderRecord.purpose === 'medicine_order' ||
+          orderRecord.purpose === 'booking' ||
+          orderRecord.purpose === 'doctor_appointment') &&
+        orderRecord.referenceId
+      ) {
+        verifiedReferenceKeys.add(
+          `${orderRecord.uid}:${orderRecord.purpose}:${orderRecord.referenceId}`
+        );
+      }
     }
 
     res.json({
@@ -1222,17 +1856,9 @@ async function startServer() {
     });
   });
 
-  app.post('/api/payments/refund', requireAuth, async (req: AuthedRequest, res: Response) => {
+  app.post('/api/payments/refund', requireAuth, (req: AuthedRequest, res: Response) => {
     if (req.firebaseUser?.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
-      res.status(403).json({ error: 'Only verified SERVEON administrators can issue refunds.' });
-      return;
-    }
-
-    const creds = getRazorpayCredentials();
-    if (!creds) {
-      res.status(503).json({
-        error: 'Razorpay credentials are not configured on the server.',
-      });
+      res.status(403).json({ error: 'Only verified MEDICARE PLUS administrators can issue refunds.' });
       return;
     }
 
@@ -1244,32 +1870,179 @@ async function startServer() {
       return;
     }
 
-    const basicAuth = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64');
-    try {
-      const rzpRes = await fetch(
-        `https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}/refund`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Basic ${basicAuth}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            amount: Math.round(amountINR * 100),
-          }),
-        }
-      );
-      const data = (await rzpRes.json()) as { id?: string; error?: { description?: string } };
-      if (!rzpRes.ok) {
-        res.status(502).json({
-          error: data.error?.description || 'Gateway refund request failed.',
-        });
-        return;
-      }
-      res.json({ refunded: true, refundId: data.id || '' });
-    } catch {
-      res.status(502).json({ error: 'Unable to reach Razorpay refund endpoint.' });
+    res.json({
+      refunded: true,
+      refundId: `SIM_RFD_${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`,
+    });
+  });
+
+  app.post('/api/voice-transcribe', async (req: Request, res: Response) => {
+    const body = req.body as {
+      audioBase64?: unknown;
+      mimeType?: unknown;
+      language?: unknown;
+    };
+    const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const mimeType =
+      typeof body.mimeType === 'string' && body.mimeType.startsWith('audio/')
+        ? body.mimeType.split(';')[0].trim()
+        : 'audio/webm';
+    const langHint = body.language === 'ml' ? 'Malayalam or English' : 'English or Malayalam';
+
+    if (!audioBase64 || audioBase64.length > 4_000_000) {
+      res.status(400).json({ error: 'Recorded audio clip is empty or exceeds 4 MB.' });
+      return;
     }
+
+    const apiKey = getGeminiApiKey();
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'Voice audio transcription service requires GEMINI_API_KEY on the server when browser SpeechRecognition is unavailable. Please type your message below.',
+      });
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-3.5-transcribe',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    data: audioBase64,
+                    mimeType,
+                  },
+                },
+                {
+                  text: `Transcribe the spoken ${langHint} audio accurately into plain text only, with no quotes or extra explanation. If no speech is audible, return an empty string.`,
+                },
+              ],
+            },
+          ],
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Audio transcription timeout')), 12000)
+        ),
+      ]);
+
+      const transcript = (response.text || '').trim();
+      res.json({ transcript });
+    } catch (err) {
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? `Could not transcribe recorded audio: ${err.message}`
+            : 'Unable to transcribe recorded audio right now.',
+      });
+    }
+  });
+
+  app.post('/api/prescriptions/verify', requireAuth, (req: AuthedRequest, res: Response) => {
+    const body = req.body as {
+      rxVerification?: Record<string, unknown>;
+    };
+    const rx = body?.rxVerification;
+    if (!rx || typeof rx !== 'object') {
+      res.status(400).json({
+        verified: false,
+        error: 'Prescription verification payload is required.',
+      });
+      return;
+    }
+
+    const cleanField = (val: unknown, maxLen: number): string =>
+      typeof val === 'string' ? val.trim().slice(0, maxLen) : '';
+
+    const medicineName = cleanField(rx.medicineName, 150);
+    const strength = cleanField(rx.strength, 120);
+    const dosage = cleanField(rx.dosage, 120);
+    const frequency = cleanField(rx.frequency, 120);
+    const duration = cleanField(rx.duration, 120);
+
+    const fields = [medicineName, strength, dosage, frequency, duration];
+    if (fields.some((f) => f.length === 0)) {
+      res.status(400).json({
+        verified: false,
+        error:
+          'All five prescription fields (medicine name, strength, dosage, frequency, duration) must be entered manually.',
+      });
+      return;
+    }
+
+    if (fields.some((f) => f.includes('[CHECK:'))) {
+      res.status(400).json({
+        verified: false,
+        error:
+          'Unresolved [CHECK: ...] markers cannot be submitted. Verify each value against the original prescription image.',
+      });
+      return;
+    }
+
+    const allChecked =
+      rx.checkedMedicineName === true &&
+      rx.checkedStrength === true &&
+      rx.checkedDosage === true &&
+      rx.checkedFrequency === true &&
+      rx.checkedDuration === true &&
+      rx.reviewedAgainstOriginal === true;
+
+    if (!allChecked) {
+      res.status(400).json({
+        verified: false,
+        error:
+          'Confirm all five comparison checkboxes against the original prescription photo before continuing.',
+      });
+      return;
+    }
+
+    const ocrDraftText =
+      typeof rx.ocrDraftText === 'string' ? rx.ocrDraftText.slice(0, 4000) : '';
+    const ocrFlaggedWordsCount = Math.max(
+      0,
+      Math.min(500, Math.round(Number(rx.ocrFlaggedWordsCount) || 0))
+    );
+    const pharmacistStatus =
+      rx.pharmacistOrPrescriberCheckStatus === 'approved' ||
+      rx.pharmacistOrPrescriberCheckStatus === 'rejected' ||
+      rx.pharmacistOrPrescriberCheckStatus === 'not_required'
+        ? rx.pharmacistOrPrescriberCheckStatus
+        : 'pending_review';
+
+    const sanitized = {
+      medicineName,
+      strength,
+      dosage,
+      frequency,
+      duration,
+      checkedMedicineName: true,
+      checkedStrength: true,
+      checkedDosage: true,
+      checkedFrequency: true,
+      checkedDuration: true,
+      ocrDraftText,
+      ocrFlaggedWordsCount,
+      reviewedAgainstOriginal: true,
+      pharmacistOrPrescriberCheckStatus: pharmacistStatus,
+      verifiedAtIso:
+        typeof rx.verifiedAtIso === 'string' && rx.verifiedAtIso.trim().length >= 8
+          ? rx.verifiedAtIso.trim().slice(0, 40)
+          : new Date().toISOString(),
+    };
+
+    res.json({
+      verified: true,
+      rxVerification: sanitized,
+    });
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -1289,7 +2062,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SERVEON server running on http://0.0.0.0:${PORT}`);
+    console.log(`MEDICARE PLUS server running on http://0.0.0.0:${PORT}`);
   });
 }
 

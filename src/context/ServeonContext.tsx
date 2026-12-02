@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   User,
   onAuthStateChanged,
@@ -13,7 +13,6 @@ import {
   doc,
   getDoc,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -30,82 +29,156 @@ import {
   handleFirestoreError,
 } from '../lib/firebase';
 import {
-  APPLIANCE_CATEGORY_META,
+  CITIES,
   DEFAULT_APP_CONFIG,
   DEFAULT_HEALTH_CHECKUP_PACKAGES,
   DEFAULT_MEMBERSHIP_PLANS,
   DEFAULT_OFFERS,
-  DEFAULT_PRICING_RULES,
-  DEFAULT_REVIEWS,
-  DEFAULT_SERVICES,
-  DEFAULT_SERVICE_AREAS,
   INITIAL_NOTIFICATIONS,
 } from '../data/catalog';
 import {
-  DIGIFEST_DEMO_APPLIANCES,
-  DIGIFEST_DEMO_BOOKINGS,
-  DIGIFEST_DEMO_TECHNICIANS,
-  DIGIFEST_DEMO_WARRANTIES,
-} from '../data/digifestDemoData';
+  DEFAULT_MEDICINES,
+  DELIVERY_TIERS,
+  VERIFIED_AMBULANCE_SERVICES,
+  VERIFIED_PHARMACIES,
+} from '../data/pharmacyCatalog';
+import {
+  KERALA_HOSPITALS,
+  VERIFIED_KERALA_DOCTORS,
+  deriveHospitalCategories,
+  getHospitalById,
+} from '../data/keralaDoctors';
 import type {
+  AmbulanceService,
   AppConfigData,
-  ApplianceCategory,
-  ApplianceRecord,
   AppNotification,
-  AreaRequest,
-  AreaRequestStatus,
-  BookingPaymentStatus,
-  BookingRecord,
-  BookingStatus,
+  CartItem,
   ConsultationMode,
   CustomerMembership,
+  DeliveryTierId,
   DoctorAppointment,
-  EstimatorBreakdown,
-  ExtraWorkQuote,
   FamilyMember,
+  HospitalCategory,
   HospitalOwnershipType,
   KeralaDoctor,
   KeralaHospital,
   LanguageCode,
   MedicalSpeciality,
+  MedicineCategory,
+  MedicineItem,
+  MedicineOrder,
+  MedicineOrderItem,
+  MedicineOrderStage,
   MembershipPlanConfig,
   MembershipTier,
   PaymentMethodId,
   PaymentTransaction,
   PromoOffer,
+  RxVerificationRecord,
   SavedAddress,
-  ServiceArea,
-  ServiceItem,
-  ServiceReview,
   SupportTicket,
-  TechnicianProfile,
   ThemeMode,
   UserProfile,
-  WarrantyCertificate,
+  VerifiedPharmacy,
 } from '../types';
-import { KERALA_HOSPITALS, VERIFIED_KERALA_DOCTORS, getHospitalById } from '../data/keralaDoctors';
 import {
   addDaysIso,
   daysUntilIso,
   exportServeonBackup,
   playGlassSound,
+  triggerBrowserNotification,
   triggerHaptic,
 } from '../utils/feedback';
 import { normalizeSavedAddress, validateIndianPincode } from '../utils/indiaLocations';
 
-const LS_KEY = 'serveon_prefs_v1';
-const AREAS_SEEDED_KEY = 'serveon_areas_seeded_v1';
+const LS_KEY = 'serveon_prefs_v2';
+const CART_LS_KEY = 'serveon_cart_v1';
+const PHARMA_SEEDED_KEY = 'serveon_pharma_seeded_v1';
+const SAVED_HOSPITALS_LS_KEY = 'serveon_saved_hospitals_v1';
+const RECENT_HOSPITALS_LS_KEY = 'serveon_recent_hospitals_v1';
+
+const LEGACY_CATEGORY_MAP: Record<string, MedicineCategory> = {
+  'Pain & Fever': 'Fever & Pain Relief',
+  'Cold & Allergy': 'Allergy Care',
+  'Digestive & Gut': 'Acidity & Stomach Care',
+  'Vitamins & Immunity': 'Vitamins & Supplements',
+  'First Aid & Wound Care': 'First-Aid Products',
+};
+
+const STALE_UNPHOTOGRAPHED_IDS = new Set([
+  'med-dolo-650',
+  'med-volini-spray',
+  'med-otrivin-oxy',
+  'med-okacet-10',
+  'med-isabgol-husk',
+  'med-digene-mint',
+  'med-pantop-d',
+  'med-refresh-tears',
+  'med-shelcal-500',
+  'med-neurobion-forte',
+  'med-hansaplast-strips',
+  'med-glycomet-gp1',
+  'med-telma-40',
+  'med-azithral-500',
+]);
+
+const REJECTED_IMAGE_SNIPPETS = [
+  'detol_cairan_antiseptic',
+  'vicks_cold_tabs',
+  '/images/medicines/eye_drops.jpg',
+  'adhesive_bandage',
+  'gauze_bandage',
+  'doloneurobion',
+  'unsplash.com',
+];
+
+function isValidMedicineImageUrl(url?: string): boolean {
+  const clean = (url || '').trim();
+  if (!clean) return false;
+  if (REJECTED_IMAGE_SNIPPETS.some((s) => clean.includes(s))) return false;
+  return (
+    clean.startsWith('/images/medicines/') ||
+    clean.startsWith('https://') ||
+    clean.startsWith('data:image/')
+  );
+}
+
+function normalizeMedicineCategory(raw: unknown): MedicineCategory {
+  const str = typeof raw === 'string' ? raw.trim() : '';
+  if (LEGACY_CATEGORY_MAP[str]) return LEGACY_CATEGORY_MAP[str];
+  return (str || 'Fever & Pain Relief') as MedicineCategory;
+}
+
+function buildSanitizedOptionalMedFields(medicine: Partial<MedicineItem>): Record<string, string> {
+  const optional: Record<string, string> = {};
+  if (typeof medicine.productType === 'string' && medicine.productType.trim()) {
+    optional.productType = medicine.productType.trim().slice(0, 60);
+  }
+  if (typeof medicine.strength === 'string' && medicine.strength.trim()) {
+    optional.strength = medicine.strength.trim().slice(0, 80);
+  }
+  if (typeof medicine.usedFor === 'string' && medicine.usedFor.trim()) {
+    optional.usedFor = medicine.usedFor.trim().slice(0, 400);
+  }
+  if (typeof medicine.warnings === 'string' && medicine.warnings.trim()) {
+    optional.warnings = medicine.warnings.trim().slice(0, 400);
+  }
+  if (typeof medicine.imageSource === 'string' && medicine.imageSource.trim()) {
+    optional.imageSource = medicine.imageSource.trim().slice(0, 160);
+  }
+  return optional;
+}
 
 interface LocalPrefs {
   theme: ThemeMode;
   language: LanguageCode;
   city: string;
-  checkedPincode: string;
   notificationsEnabled: boolean;
   bookingUpdatesEnabled: boolean;
   promoNotificationsEnabled: boolean;
   soundEffectsEnabled: boolean;
-  favouriteServiceIds: string[];
+  appointmentRemindersEnabled: boolean;
+  favouriteMedicineIds: string[];
   savedAddresses: SavedAddress[];
   recentSearches: string[];
   guestName: string;
@@ -114,22 +187,22 @@ interface LocalPrefs {
 
 const DEFAULT_ADDRESSES: SavedAddress[] = [
   {
-    id: 'addr-home',
+    id: 'addr-home-kl',
     label: 'Home',
     addressType: 'Home',
     fullName: 'Guest Customer',
-    mobileNumber: '+91 98450 12345',
-    houseFlatNo: '402',
-    buildingName: 'Palm Grove Residences',
-    streetRoad: 'Indiranagar 100ft Rd',
-    locality: 'Indiranagar',
-    state: 'Karnataka',
-    stateCode: 'KA',
-    district: 'Bangalore Urban',
-    city: 'Bengaluru',
-    pincode: '560038',
-    landmark: 'Near Indiranagar Metro Station',
-    addressLine: '402, Palm Grove Residences, Indiranagar 100ft Rd, Indiranagar',
+    mobileNumber: '+91 98470 12345',
+    houseFlatNo: '14B',
+    buildingName: 'Marine Residency',
+    streetRoad: 'Hospital Road, Ernakulam South',
+    locality: 'Ernakulam',
+    state: 'Kerala',
+    stateCode: 'KL',
+    district: 'Ernakulam',
+    city: 'Kochi',
+    pincode: '682011',
+    landmark: 'Near General Hospital Junction',
+    addressLine: '14B, Marine Residency, Hospital Road, Ernakulam',
     isDefault: true,
   },
 ];
@@ -161,232 +234,108 @@ function loadLocalPrefs(): LocalPrefs {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalPrefs>;
       const guestName = parsed.guestName || 'Guest Customer';
-      const guestPhone = parsed.guestPhone || '+91 98450 12345';
+      const guestPhone = parsed.guestPhone || '+91 98470 12345';
       return {
         theme:
           parsed.theme && ['light', 'dark', 'aurora'].includes(parsed.theme)
             ? parsed.theme
             : 'light',
         language: parsed.language || 'English',
-        city: parsed.city || 'Bengaluru',
-        checkedPincode: typeof parsed.checkedPincode === 'string' ? parsed.checkedPincode : '',
+        city: parsed.city || CITIES[0],
         notificationsEnabled: parsed.notificationsEnabled ?? true,
         bookingUpdatesEnabled: parsed.bookingUpdatesEnabled ?? true,
         promoNotificationsEnabled: parsed.promoNotificationsEnabled ?? true,
         soundEffectsEnabled: parsed.soundEffectsEnabled ?? true,
-        favouriteServiceIds: Array.isArray(parsed.favouriteServiceIds)
-          ? parsed.favouriteServiceIds
-          : ['air-conditioner', 'sofa-cleaning'],
+        appointmentRemindersEnabled: parsed.appointmentRemindersEnabled ?? true,
+        favouriteMedicineIds: Array.isArray(parsed.favouriteMedicineIds)
+          ? parsed.favouriteMedicineIds
+          : ['med-dolo-650', 'med-electral-ors'],
         savedAddresses: ensureAddressList(parsed.savedAddresses, guestName, guestPhone),
         recentSearches: Array.isArray(parsed.recentSearches)
           ? parsed.recentSearches
-          : ['AC servicing', 'Sofa cleaning'],
+          : ['Dolo-650', 'Electral ORS', 'First Aid Kit'],
         guestName,
         guestPhone,
       };
     }
   } catch {
-    // Ignore storage issues
+    // Ignore storage read failure
   }
   return {
     theme: 'light',
     language: 'English',
-    city: 'Bengaluru',
-    checkedPincode: '',
+    city: CITIES[0],
     notificationsEnabled: true,
     bookingUpdatesEnabled: true,
     promoNotificationsEnabled: true,
     soundEffectsEnabled: true,
-    favouriteServiceIds: ['air-conditioner', 'sofa-cleaning'],
+    appointmentRemindersEnabled: true,
+    favouriteMedicineIds: ['med-dolo-650', 'med-electral-ors'],
     savedAddresses: DEFAULT_ADDRESSES,
-    recentSearches: ['AC servicing', 'Sofa cleaning'],
+    recentSearches: ['Dolo-650', 'Electral ORS', 'First Aid Kit'],
     guestName: 'Guest Customer',
-    guestPhone: '+91 98450 12345',
+    guestPhone: '+91 98470 12345',
   };
 }
 
-interface RazorpayCheckoutOptions {
-  key: string;
-  amount: number;
-  currency: string;
-  name: string;
-  description: string;
-  order_id: string;
-  prefill?: {
-    name?: string;
-    email?: string;
-    contact?: string;
-    method?: string;
-  };
-  theme?: { color?: string };
-  handler: (res: {
-    razorpay_order_id: string;
-    razorpay_payment_id: string;
-    razorpay_signature: string;
-  }) => void;
-  modal?: { ondismiss?: () => void };
+function loadLocalCart(): CartItem[] {
+  try {
+    const raw = localStorage.getItem(CART_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter(
+            (i): i is CartItem =>
+              Boolean(i) &&
+              typeof (i as CartItem).medicineId === 'string' &&
+              typeof (i as CartItem).quantity === 'number' &&
+              (i as CartItem).quantity > 0
+          )
+          .slice(0, 40);
+      }
+    }
+  } catch {
+    // Ignore storage read failure
+  }
+  return [];
 }
 
-interface RazorpayInstance {
-  open: () => void;
-  on: (event: string, cb: (payload: { error?: { description?: string } }) => void) => void;
-}
-
-declare global {
-  interface Window {
-    Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayInstance;
+function loadHospitalListFromStorage(key: string): KeralaHospital[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is KeralaHospital =>
+          Boolean(item) &&
+          typeof (item as KeralaHospital).id === 'string' &&
+          typeof (item as KeralaHospital).name === 'string' &&
+          typeof (item as KeralaHospital).district === 'string'
+      )
+      .slice(0, 20);
+  } catch {
+    return [];
   }
 }
 
-async function loadRazorpayCheckoutScript(): Promise<boolean> {
-  if (typeof window === 'undefined') return false;
-  if (window.Razorpay) return true;
-  return new Promise((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
-    );
-    if (existing) {
-      existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)), { once: true });
-      existing.addEventListener('error', () => resolve(false), { once: true });
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.async = true;
-    script.onload = () => resolve(Boolean(window.Razorpay));
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
-
-export interface CreateBookingInput {
-  service: ServiceItem;
-  subServiceName: string;
-  applianceOrCleaningType: string;
-  applianceBrand?: string;
-  problemDescription: string;
-  photoUrls: string[];
-  customerName?: string;
+export interface CreateMedicineOrderInput {
+  customerName: string;
   customerPhone: string;
   addressLabel: string;
   addressLine: string;
   city: string;
   district: string;
   state: string;
+  pincode: string;
   landmark?: string;
-  pincode: string;
-  preferredDate: string;
-  timeSlot: string;
-  minimumPrice: number;
-  discountAmount: number;
-  memberDiscountAmount?: number;
-  promoCode: string;
-  estimatedTotal: number;
-  estimateApproved?: boolean;
-  estimatorBreakdown?: EstimatorBreakdown;
-  applianceId?: string;
-}
-
-export interface PincodeAvailabilityResult {
-  pincode: string;
-  valid: boolean;
-  available: boolean;
-  reason:
-    | 'invalid_format'
-    | 'not_covered'
-    | 'inactive'
-    | 'no_technicians'
-    | 'no_services'
-    | 'available';
-  area: ServiceArea | null;
-  supportedServices: ServiceItem[];
-}
-
-export interface SubmitAreaRequestInput {
-  pincode: string;
-  state?: string;
-  district?: string;
-  city?: string;
-  customerName?: string;
-  customerPhone?: string;
-  requestedServiceId?: string;
-  requestedServiceName?: string;
-  notes?: string;
-}
-
-export interface SaveApplianceInput {
-  id?: string;
-  name: string;
-  category: ApplianceCategory;
-  brand: string;
-  modelNumber: string;
-  serialNumber?: string;
-  photoUrl?: string;
-  purchaseDate: string;
-  installationDate: string;
-  lastServiceDate: string;
-  nextServiceDate: string;
-  customReminderDate: string;
-  warrantyExpiryDate: string;
-  warrantyDocUrl: string;
-  notes: string;
-  remindersEnabled: boolean;
-}
-
-export interface SaveTechnicianInput {
-  id?: string;
-  email: string;
-  fullName: string;
-  phone: string;
-  photoUrl: string;
-  specialisation: string;
-  serviceIds: string[];
-  yearsExperience: number;
-  verifiedByAdmin: boolean;
-  qualifications: string;
-  rating: number;
-  completedCount: number;
-  serviceAreaPincodes: string[];
-  state?: string;
-  district?: string;
-  city?: string;
-  pincode?: string;
-  address?: string;
-  lat?: number | null;
-  lng?: number | null;
-  baseChargeINR?: number;
-  workingHours?: string;
-  availableSlots?: string[];
-  allowsMemberDiscount?: boolean;
-  availabilityStatus: 'available' | 'on_job' | 'offline';
-}
-
-export interface RegisterServiceProviderInput {
-  fullName: string;
-  phone: string;
-  photoUrl?: string;
-  specialisation: string;
-  serviceIds: string[];
-  yearsExperience: number;
-  qualifications: string;
-  state: string;
-  district: string;
-  city: string;
-  pincode: string;
-  address: string;
-  baseChargeINR: number;
-  workingHours: string;
-  availableSlots: string[];
-  allowsMemberDiscount: boolean;
-}
-
-export interface IssueWarrantyInput {
-  booking: BookingRecord;
-  applianceDetails: string;
-  servicePerformed: string;
-  partsReplaced: string;
-  durationDays: number;
-  terms: string;
+  deliveryTier: DeliveryTierId;
+  prescriptionImageUrl?: string;
+  prescriptionDoctorNote?: string;
+  rxVerification?: RxVerificationRecord;
+  promoCode?: string;
 }
 
 export interface CreateDoctorAppointmentInput {
@@ -401,14 +350,13 @@ export interface CreateDoctorAppointmentInput {
   familyMemberRelation?: string;
 }
 
-export interface SimulateDemoPaymentInput {
-  purpose: 'booking' | 'doctor_appointment' | 'membership';
-  booking?: BookingRecord;
-  doctorAppointment?: DoctorAppointment;
-  membershipPlan?: MembershipPlanConfig;
-  method: PaymentMethodId;
-  outcome: 'successful' | 'failed';
-  failureReason?: string;
+export interface PaymentOptionsInput {
+  couponDiscountINR?: number;
+  couponCode?: string;
+  upiVpa?: string;
+  preferredBank?: string;
+  simulateOutcome?: 'successful' | 'failed';
+  signal?: AbortSignal;
 }
 
 export interface DoctorDiscountPreview {
@@ -434,12 +382,17 @@ export interface SaveKeralaHospitalInput {
   googleMapsUrl?: string;
   departments: MedicalSpeciality[];
   ownershipType: HospitalOwnershipType;
+  primaryCategory?: HospitalCategory;
+  categories?: HospitalCategory[];
   accreditation: string;
   visitingHours: string;
   imageUrl?: string;
   photoSource?: string;
   photoVerified?: boolean;
   detailsVerified?: boolean;
+  verificationSource?: string;
+  verificationDate?: string;
+  registrationNumber?: string;
 }
 
 export interface AdminVerifyKeralaHospitalInput {
@@ -449,39 +402,34 @@ export interface AdminVerifyKeralaHospitalInput {
   imageUrl?: string;
   photoSource?: string;
   ownershipType?: HospitalOwnershipType;
+  primaryCategory?: HospitalCategory;
   phone?: string;
   websiteUrl?: string;
+  verificationSource?: string;
+  verificationDate?: string;
+  registrationNumber?: string;
 }
 
 interface ServeonContextValue {
   authReady: boolean;
   user: User | null;
   isAdmin: boolean;
-  demoMode: boolean;
-  setDemoMode: (on: boolean) => void;
-  demoRole: 'customer' | 'technician';
-  setDemoRole: (role: 'customer' | 'technician') => void;
   profile: UserProfile;
-  services: ServiceItem[];
+  pharmacies: VerifiedPharmacy[];
+  medicines: MedicineItem[];
+  cart: CartItem[];
+  cartItemsDetailed: Array<{ item: CartItem; medicine: MedicineItem; pharmacy: VerifiedPharmacy | null }>;
+  cartTotalQty: number;
+  cartRequiresPrescription: boolean;
+  cartSubtotalINR: number;
+  cartMrpTotalINR: number;
+  medicineOrders: MedicineOrder[];
+  ambulanceServices: AmbulanceService[];
   offers: PromoOffer[];
-  reviews: ServiceReview[];
-  bookings: BookingRecord[];
-  technicianAssignedBookings: BookingRecord[];
-  technicians: TechnicianProfile[];
-  myTechnicianProfile: TechnicianProfile | null;
-  warrantyCertificates: WarrantyCertificate[];
-  appliances: ApplianceRecord[];
   paymentTransactions: PaymentTransaction[];
   membership: CustomerMembership;
   allMemberships: CustomerMembership[];
   appConfig: AppConfigData;
-  serviceAreas: ServiceArea[];
-  serviceAreasLoaded: boolean;
-  areaRequests: AreaRequest[];
-  checkedPincode: string;
-  setCheckedPincode: (pincode: string) => void;
-  checkPincodeAvailability: (pincode: string) => PincodeAvailabilityResult;
-  submitAreaInterestRequest: (input: SubmitAreaRequestInput) => Promise<AreaRequest>;
   allCustomers: UserProfile[];
   supportTickets: SupportTicket[];
   notifications: AppNotification[];
@@ -490,8 +438,6 @@ interface ServeonContextValue {
   toastMessage: string | null;
   signInOpen: boolean;
   setSignInOpen: (open: boolean) => void;
-  gatewayConfigured: boolean | null;
-  gatewayMode: 'test' | 'live' | 'unconfigured';
   pendingEmailChange: string | null;
   requestEmailChangeVerification: (newEmail: string) => Promise<void>;
   confirmVerifiedEmailUpdate: () => Promise<boolean>;
@@ -522,109 +468,82 @@ interface ServeonContextValue {
   }) => Promise<void>;
   saveAddresses: (addresses: SavedAddress[]) => Promise<void>;
   saveFamilyMembers: (members: FamilyMember[]) => Promise<void>;
-  toggleFavouriteService: (serviceId: string) => Promise<void>;
+  toggleFavouriteMedicine: (medicineId: string) => Promise<void>;
   clearLocalCache: () => void;
+  addToCart: (medicine: MedicineItem, delta?: number) => void;
+  updateCartQty: (medicineId: string, qty: number) => void;
+  removeFromCart: (medicineId: string) => void;
+  clearCart: () => void;
+  computeDeliveryCharge: (tier: DeliveryTierId, subtotalINR: number) => { chargeINR: number; waivedByPlus: boolean; waivedByThreshold: boolean };
+  createMedicineOrder: (input: CreateMedicineOrderInput) => Promise<MedicineOrder>;
+  cancelMedicineOrder: (orderId: string) => Promise<void>;
+  initiateMedicineOrderPayment: (
+    order: MedicineOrder,
+    method: PaymentMethodId,
+    options?: PaymentOptionsInput
+  ) => Promise<PaymentTransaction>;
   consultationsUsedThisPeriod: number;
   consultationsRemaining: number;
-  getServiceMemberDiscountPercent: (serviceId: string, subServiceName?: string) => number;
   getDoctorDiscountPreview: (doctor: KeralaDoctor) => DoctorDiscountPreview;
-  createBooking: (input: CreateBookingInput) => Promise<BookingRecord>;
-  cancelBooking: (bookingId: string) => Promise<void>;
-  respondToExtraWorkQuote: (booking: BookingRecord, decision: 'approved' | 'rejected') => Promise<void>;
-  submitBookingReview: (
-    booking: BookingRecord,
-    rating: number,
-    comment: string
-  ) => Promise<void>;
-  submitSupportTicket: (subject: string, message: string) => Promise<void>;
   doctorAppointments: DoctorAppointment[];
   createDoctorAppointment: (input: CreateDoctorAppointmentInput) => Promise<DoctorAppointment>;
+  rescheduleDoctorAppointment: (
+    appointmentId: string,
+    appointmentDate: string,
+    appointmentTime: string
+  ) => Promise<void>;
   cancelDoctorAppointment: (appointmentId: string) => Promise<void>;
   initiateDoctorAppointmentPayment: (
     appointment: DoctorAppointment,
-    method: PaymentMethodId
+    method: PaymentMethodId,
+    options?: PaymentOptionsInput
   ) => Promise<PaymentTransaction>;
   allKeralaHospitals: KeralaHospital[];
   firestoreHospitalsCount: number;
+  savedHospitalIds: string[];
+  savedHospitalsOffline: KeralaHospital[];
+  recentHospitals: KeralaHospital[];
+  toggleSavedHospital: (hospital: KeralaHospital) => void;
+  recordViewedHospital: (hospital: KeralaHospital) => void;
+  userCoords: { lat: number; lng: number } | null;
+  locationStatus: 'idle' | 'requesting' | 'granted' | 'denied' | 'unavailable';
+  requestUserLocation: (silent?: boolean) => Promise<{ lat: number; lng: number } | null>;
+  appointmentRemindersEnabled: boolean;
+  setAppointmentRemindersEnabled: (enabled: boolean) => void;
+  notificationPermission: NotificationPermission | 'unsupported';
+  requestBrowserNotificationPermission: () => Promise<NotificationPermission | 'unsupported'>;
+  sendAppointmentReminderPreview: (appointment: DoctorAppointment) => void;
   addKeralaHospital: (input: SaveKeralaHospitalInput) => Promise<KeralaHospital>;
   adminVerifyKeralaHospital: (input: AdminVerifyKeralaHospitalInput) => Promise<void>;
   deleteKeralaHospital: (hospitalId: string) => Promise<void>;
-  updateCustomerBookingMeta: (
-    bookingId: string,
-    patch: { customerLat?: number | null; customerLng?: number | null; applianceId?: string }
-  ) => Promise<void>;
-  initiateBookingPayment: (
-    booking: BookingRecord,
-    method: PaymentMethodId
-  ) => Promise<PaymentTransaction>;
-  simulateDemoPayment: (input: SimulateDemoPaymentInput) => Promise<PaymentTransaction>;
   activateFreeMembership: () => Promise<void>;
   upgradePaidMembership: (
     tier: Exclude<MembershipTier, 'free'>,
-    method: Exclude<PaymentMethodId, 'cash' | 'pay_at_hospital'>
+    method: Exclude<PaymentMethodId, 'cash' | 'pay_at_hospital'>,
+    options?: PaymentOptionsInput
   ) => Promise<PaymentTransaction>;
-  registerServiceProvider: (input: RegisterServiceProviderInput) => Promise<TechnicianProfile>;
-  saveAppliance: (input: SaveApplianceInput) => Promise<ApplianceRecord>;
-  deleteAppliance: (applianceId: string) => Promise<void>;
-  technicianUpdateJob: (
-    bookingId: string,
-    patch: {
-      status?: BookingStatus;
-      technicianLat?: number | null;
-      technicianLng?: number | null;
-      locationSharingActive?: boolean;
-      locationUpdatedAt?: string;
-      partsReplaced?: string;
-      extraWorkQuote?: ExtraWorkQuote;
-    }
+  submitSupportTicket: (subject: string, message: string) => Promise<void>;
+  adminSeedPharmacyCatalog: () => Promise<void>;
+  adminSavePharmacy: (pharmacy: Omit<VerifiedPharmacy, 'updatedAt'>) => Promise<void>;
+  adminDeletePharmacy: (pharmacyId: string) => Promise<void>;
+  adminSaveMedicine: (medicine: Omit<MedicineItem, 'updatedAt'>) => Promise<void>;
+  adminDeleteMedicine: (medicineId: string) => Promise<void>;
+  adminReviewPrescription: (
+    orderId: string,
+    decision: 'approved' | 'rejected',
+    pharmacistName: string,
+    pharmacistLicenseNo: string,
+    note: string
   ) => Promise<void>;
-  technicianSetAvailability: (
-    techId: string,
-    availabilityStatus: 'available' | 'on_job' | 'offline'
-  ) => Promise<void>;
-  adminUpdateBooking: (
-    bookingId: string,
-    patch: {
-      status?: BookingStatus;
-      assignedTechnicianId?: string;
-      assignedTechnicianEmail?: string;
-      technicianName?: string;
-      technicianPhone?: string;
-      technicianPhotoUrl?: string;
-      technicianLat?: number | null;
-      technicianLng?: number | null;
-      locationSharingActive?: boolean;
-      locationUpdatedAt?: string;
-      additionalCharges?: number;
-      estimatedTotal?: number;
-      paymentStatus?: BookingPaymentStatus;
-      partsReplaced?: string;
-      warrantyInfo?: string;
-      warrantyCertificateId?: string;
-      invoiceNumber?: string;
-    }
-  ) => Promise<void>;
-  adminSaveTechnician: (input: SaveTechnicianInput) => Promise<TechnicianProfile>;
-  adminToggleTechnicianVerified: (tech: TechnicianProfile) => Promise<void>;
-  adminDeleteTechnician: (techId: string) => Promise<void>;
-  adminIssueWarrantyCertificate: (input: IssueWarrantyInput) => Promise<WarrantyCertificate>;
+  adminUpdateMedicineOrderStage: (orderId: string, status: MedicineOrderStage) => Promise<void>;
+  adminSaveAmbulanceService: (service: Omit<AmbulanceService, 'updatedAt'>) => Promise<void>;
+  adminDeleteAmbulanceService: (serviceId: string) => Promise<void>;
   adminProcessRefund: (
     tx: PaymentTransaction,
     refundAmount: number,
     reason: string
   ) => Promise<void>;
   adminSaveAppConfig: (next: Omit<AppConfigData, 'updatedAt'>) => Promise<void>;
-  adminSaveService: (service: ServiceItem) => Promise<void>;
-  adminDeleteService: (serviceId: string) => Promise<void>;
-  adminSeedCatalog: () => Promise<void>;
-  adminSaveServiceArea: (area: Omit<ServiceArea, 'updatedAt'>) => Promise<void>;
-  adminDeleteServiceArea: (pincode: string) => Promise<void>;
-  adminSeedStarterServiceAreas: () => Promise<void>;
-  adminUpdateAreaRequestStatus: (
-    requestId: string,
-    status: AreaRequestStatus
-  ) => Promise<void>;
-  adminDeleteAreaRequest: (requestId: string) => Promise<void>;
   downloadJsonBackup: () => void;
   playTap: () => void;
 }
@@ -635,37 +554,26 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [localPrefs, setLocalPrefs] = useState<LocalPrefs>(() => loadLocalPrefs());
+  const [cart, setCart] = useState<CartItem[]>(() => loadLocalCart());
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [remoteProfile, setRemoteProfile] = useState<UserProfile | null>(null);
 
-  const [firestoreServices, setFirestoreServices] = useState<ServiceItem[]>([]);
+  const [firestorePharmacies, setFirestorePharmacies] = useState<VerifiedPharmacy[]>([]);
+  const [firestoreMedicines, setFirestoreMedicines] = useState<MedicineItem[]>([]);
+  const [medicineOrders, setMedicineOrders] = useState<MedicineOrder[]>([]);
+  const [firestoreAmbulances, setFirestoreAmbulances] = useState<AmbulanceService[]>([]);
   const [firestoreOffers, setFirestoreOffers] = useState<PromoOffer[]>([]);
-  const [firestoreReviews, setFirestoreReviews] = useState<ServiceReview[]>([]);
-  const [serviceAreas, setServiceAreas] = useState<ServiceArea[]>([]);
-  const [serviceAreasLoaded, setServiceAreasLoaded] = useState(false);
-  const [areaRequests, setAreaRequests] = useState<AreaRequest[]>([]);
-  const [bookings, setBookings] = useState<BookingRecord[]>([]);
-  const [appliances, setAppliances] = useState<ApplianceRecord[]>([]);
-  const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>(
-    []
-  );
-  const [remoteMembership, setRemoteMembership] =
-    useState<CustomerMembership | null>(null);
+  const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
+  const [remoteMembership, setRemoteMembership] = useState<CustomerMembership | null>(null);
   const [allMemberships, setAllMemberships] = useState<CustomerMembership[]>([]);
-  const [firestoreAppConfig, setFirestoreAppConfig] = useState<AppConfigData | null>(
-    null
-  );
+  const [firestoreAppConfig, setFirestoreAppConfig] = useState<AppConfigData | null>(null);
   const [appConfigLoaded, setAppConfigLoaded] = useState(false);
   const [allCustomers, setAllCustomers] = useState<UserProfile[]>([]);
   const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
-  const [technicians, setTechnicians] = useState<TechnicianProfile[]>([]);
-  const [technicianAssignedBookings, setTechnicianAssignedBookings] = useState<BookingRecord[]>([]);
-  const [warrantyCertificates, setWarrantyCertificates] = useState<WarrantyCertificate[]>([]);
   const [doctorAppointments, setDoctorAppointments] = useState<DoctorAppointment[]>([]);
   const [firestoreHospitals, setFirestoreHospitals] = useState<KeralaHospital[]>([]);
-  const [demoMode, setDemoMode] = useState(false);
-  const [demoRole, setDemoRole] = useState<'customer' | 'technician'>('customer');
+
   const [pendingEmailChange, setPendingEmailChange] = useState<string | null>(null);
   const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
   const [extraNotifications, setExtraNotifications] = useState<AppNotification[]>(
@@ -673,12 +581,25 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
-  const [gatewayConfigured, setGatewayConfigured] = useState<boolean | null>(null);
-  const [gatewayMode, setGatewayMode] = useState<'test' | 'live' | 'unconfigured'>('unconfigured');
-  const [demoPaymentTransactions, setDemoPaymentTransactions] = useState<PaymentTransaction[]>([]);
-  const [demoBookingPaymentUpdates, setDemoBookingPaymentUpdates] = useState<
-    Record<string, Partial<BookingRecord>>
-  >({});
+  const [savedHospitalsOffline, setSavedHospitalsOffline] = useState<KeralaHospital[]>(() =>
+    loadHospitalListFromStorage(SAVED_HOSPITALS_LS_KEY)
+  );
+  const [recentHospitals, setRecentHospitals] = useState<KeralaHospital[]>(() =>
+    loadHospitalListFromStorage(RECENT_HOSPITALS_LS_KEY)
+  );
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [locationStatus, setLocationStatus] = useState<
+    'idle' | 'requesting' | 'granted' | 'denied' | 'unavailable'
+  >('idle');
+  const [notificationPermission, setNotificationPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
+  const remindedAppointmentIdsRef = useRef<Set<string>>(new Set());
+  const inFlightPaymentRefs = useRef<Set<string>>(new Set());
 
   const isAdmin = Boolean(
     user &&
@@ -693,30 +614,34 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     }, 3600);
   }, []);
 
-  // Check Razorpay server gateway config once
-  useEffect(() => {
-    let active = true;
-    fetch('/api/payments/config')
-      .then((r) => r.json())
-      .then((data: { configured?: boolean; mode?: 'test' | 'live' | 'unconfigured' }) => {
-        if (active) {
-          const configured = Boolean(data.configured);
-          setGatewayConfigured(configured);
-          setGatewayMode(data.mode || (configured ? 'test' : 'unconfigured'));
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setGatewayConfigured(false);
-          setGatewayMode('unconfigured');
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const pushNotification = useCallback(
+    (title: string, body: string, type: AppNotification['type'] = 'order') => {
+      const enabled = remoteProfile?.notificationsEnabled ?? localPrefs.notificationsEnabled;
+      const bookingEnabled =
+        remoteProfile?.bookingUpdatesEnabled ?? localPrefs.bookingUpdatesEnabled;
+      if (!enabled) return;
+      if (type === 'order' && !bookingEnabled) return;
+      const id = `notif-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+      setExtraNotifications((prev) => [
+        {
+          id,
+          title,
+          body,
+          timeLabel: 'Just now',
+          unread: true,
+          type,
+        },
+        ...prev.slice(0, 24),
+      ]);
+    },
+    [
+      remoteProfile?.notificationsEnabled,
+      remoteProfile?.bookingUpdatesEnabled,
+      localPrefs.notificationsEnabled,
+      localPrefs.bookingUpdatesEnabled,
+    ]
+  );
 
-  // Persist localPrefs to localStorage
   useEffect(() => {
     try {
       localStorage.setItem(LS_KEY, JSON.stringify(localPrefs));
@@ -725,7 +650,36 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [localPrefs]);
 
-  // Apply theme class to <html> immediately
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_LS_KEY, JSON.stringify(cart));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        SAVED_HOSPITALS_LS_KEY,
+        JSON.stringify(savedHospitalsOffline.slice(0, 20))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedHospitalsOffline]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        RECENT_HOSPITALS_LS_KEY,
+        JSON.stringify(recentHospitals.slice(0, 12))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [recentHospitals]);
+
   const activeTheme = remoteProfile?.theme || localPrefs.theme;
   useEffect(() => {
     const root = document.documentElement;
@@ -745,7 +699,6 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     playGlassSound(soundEnabled, 'tap');
   }, [soundEnabled]);
 
-  // Auth listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
@@ -754,16 +707,30 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => unsub();
   }, []);
 
-  // Public Catalog & AppConfig listeners
+  // Public Pharmacy, Medicine, Ambulance, Hospital, Offer & Config listeners
   useEffect(() => {
-    const unsubServices = onSnapshot(
-      collection(db, 'services'),
+    const unsubPharmacies = onSnapshot(
+      collection(db, 'pharmacies'),
       (snap) => {
-        setFirestoreServices(snap.docs.map((d) => d.data() as ServiceItem));
+        setFirestorePharmacies(snap.docs.map((d) => d.data() as VerifiedPharmacy));
       },
-      (err) => {
-        console.warn('Services read notice:', err.message);
-      }
+      (err) => console.warn('Pharmacies read notice:', err.message)
+    );
+
+    const unsubMedicines = onSnapshot(
+      collection(db, 'medicines'),
+      (snap) => {
+        setFirestoreMedicines(snap.docs.map((d) => d.data() as MedicineItem));
+      },
+      (err) => console.warn('Medicines read notice:', err.message)
+    );
+
+    const unsubAmbulances = onSnapshot(
+      collection(db, 'ambulanceServices'),
+      (snap) => {
+        setFirestoreAmbulances(snap.docs.map((d) => d.data() as AmbulanceService));
+      },
+      (err) => console.warn('Ambulance services read notice:', err.message)
     );
 
     const unsubOffers = onSnapshot(
@@ -771,33 +738,7 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       (snap) => {
         setFirestoreOffers(snap.docs.map((d) => d.data() as PromoOffer));
       },
-      (err) => {
-        console.warn('Offers read notice:', err.message);
-      }
-    );
-
-    const unsubReviews = onSnapshot(
-      query(collection(db, 'reviews'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setFirestoreReviews(snap.docs.map((d) => d.data() as ServiceReview));
-      },
-      (err) => {
-        console.warn('Reviews read notice:', err.message);
-      }
-    );
-
-    const unsubServiceAreas = onSnapshot(
-      collection(db, 'serviceAreas'),
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as ServiceArea);
-        list.sort((a, b) => a.pincode.localeCompare(b.pincode));
-        setServiceAreas(list);
-        setServiceAreasLoaded(true);
-      },
-      (err) => {
-        setServiceAreasLoaded(true);
-        console.warn('Service areas read notice:', err.message);
-      }
+      (err) => console.warn('Offers read notice:', err.message)
     );
 
     const unsubAppConfig = onSnapshot(
@@ -823,16 +764,14 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         });
         setFirestoreHospitals(list);
       },
-      (err) => {
-        console.warn('Kerala hospitals read notice:', err.message);
-      }
+      (err) => console.warn('Kerala hospitals read notice:', err.message)
     );
 
     return () => {
-      unsubServices();
+      unsubPharmacies();
+      unsubMedicines();
+      unsubAmbulances();
       unsubOffers();
-      unsubReviews();
-      unsubServiceAreas();
       unsubAppConfig();
       unsubKeralaHospitals();
     };
@@ -842,17 +781,12 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (!authReady || !user) {
       setRemoteProfile(null);
-      setBookings([]);
-      setAppliances([]);
+      setMedicineOrders([]);
       setPaymentTransactions([]);
       setRemoteMembership(null);
       setAllMemberships([]);
       setAllCustomers([]);
       setSupportTickets([]);
-      setAreaRequests([]);
-      setTechnicians([]);
-      setTechnicianAssignedBookings([]);
-      setWarrantyCertificates([]);
       setDoctorAppointments([]);
       return;
     }
@@ -866,12 +800,12 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         if (!snap.exists() && !cancelled && user.emailVerified) {
           await setDoc(userRef, {
             uid: user.uid,
-            fullName: (user.displayName || 'SERVEON Customer').slice(0, 80),
+            fullName: (user.displayName || 'MEDICARE PLUS Patient').slice(0, 80),
             email: (user.email || '').slice(0, 120),
             phone: localPrefs.guestPhone.slice(0, 24),
             photoUrl: (user.photoURL || '').slice(0, 500),
             savedAddresses: localPrefs.savedAddresses.slice(0, 10),
-            favouriteServiceIds: localPrefs.favouriteServiceIds.slice(0, 30),
+            favouriteMedicineIds: localPrefs.favouriteMedicineIds.slice(0, 50),
             theme: localPrefs.theme,
             language: localPrefs.language,
             notificationsEnabled: localPrefs.notificationsEnabled,
@@ -893,14 +827,18 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       userRef,
       (snap) => {
         if (snap.exists()) {
-          const rawData = snap.data() as UserProfile;
+          const rawData = snap.data() as UserProfile & { favouriteServiceIds?: string[] };
           const normalizedAddresses = rawData.savedAddresses?.length
             ? rawData.savedAddresses.map((a) =>
                 normalizeSavedAddress(a, rawData.fullName, rawData.phone)
               )
             : [];
+          const favMeds = Array.isArray(rawData.favouriteMedicineIds)
+            ? rawData.favouriteMedicineIds
+            : localPrefs.favouriteMedicineIds;
           const data: UserProfile = {
             ...rawData,
+            favouriteMedicineIds: favMeds,
             savedAddresses: normalizedAddresses,
           };
           setRemoteProfile(data);
@@ -912,7 +850,7 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
             bookingUpdatesEnabled: data.bookingUpdatesEnabled,
             promoNotificationsEnabled: data.promoNotificationsEnabled,
             soundEffectsEnabled: data.soundEffectsEnabled,
-            favouriteServiceIds: data.favouriteServiceIds || prev.favouriteServiceIds,
+            favouriteMedicineIds: favMeds,
             savedAddresses: normalizedAddresses.length
               ? normalizedAddresses
               : prev.savedAddresses,
@@ -924,39 +862,23 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     );
 
-    const bookingsQuery = isAdmin
-      ? query(collection(db, 'bookings'))
-      : query(collection(db, 'bookings'), where('userId', '==', user.uid));
+    const ordersQuery = isAdmin
+      ? query(collection(db, 'medicineOrders'))
+      : query(collection(db, 'medicineOrders'), where('userId', '==', user.uid));
 
-    const unsubBookings = onSnapshot(
-      bookingsQuery,
+    const unsubOrders = onSnapshot(
+      ordersQuery,
       (snap) => {
-        const list = snap.docs.map((d) => d.data() as BookingRecord);
+        const list = snap.docs.map((d) => d.data() as MedicineOrder);
         list.sort((a, b) => {
           const at = (a.createdAt as { seconds?: number } | undefined)?.seconds || 0;
           const bt = (b.createdAt as { seconds?: number } | undefined)?.seconds || 0;
           return bt - at;
         });
-        setBookings(list);
+        setMedicineOrders(list);
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'bookings');
-      }
-    );
-
-    const appliancesQuery = isAdmin
-      ? query(collection(db, 'appliances'))
-      : query(collection(db, 'appliances'), where('userId', '==', user.uid));
-
-    const unsubAppliances = onSnapshot(
-      appliancesQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as ApplianceRecord);
-        list.sort((a, b) => (a.nextServiceDate || '9999').localeCompare(b.nextServiceDate || '9999'));
-        setAppliances(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'appliances');
+        handleFirestoreError(err, OperationType.LIST, 'medicineOrders');
       }
     );
 
@@ -1004,26 +926,6 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     );
 
-    const areaRequestsQuery = isAdmin
-      ? query(collection(db, 'areaRequests'))
-      : query(collection(db, 'areaRequests'), where('userId', '==', user.uid));
-
-    const unsubAreaRequests = onSnapshot(
-      areaRequestsQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as AreaRequest);
-        list.sort((a, b) => {
-          const at = (a.createdAt as { seconds?: number } | undefined)?.seconds || 0;
-          const bt = (b.createdAt as { seconds?: number } | undefined)?.seconds || 0;
-          return bt - at;
-        });
-        setAreaRequests(list);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'areaRequests');
-      }
-    );
-
     let unsubCustomers = () => {};
     let unsubAllMemberships = () => {};
     if (isAdmin) {
@@ -1048,34 +950,6 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       );
     }
 
-    const unsubTechnicians = onSnapshot(
-      collection(db, 'technicians'),
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as TechnicianProfile);
-        list.sort((a, b) => Number(b.verifiedByAdmin) - Number(a.verifiedByAdmin));
-        setTechnicians(list);
-      },
-      (err) => {
-        console.warn('Technicians read notice:', err.message);
-      }
-    );
-
-    const warrantyQuery = isAdmin
-      ? query(collection(db, 'warrantyCertificates'))
-      : query(collection(db, 'warrantyCertificates'), where('userId', '==', user.uid));
-
-    const unsubWarranties = onSnapshot(
-      warrantyQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as WarrantyCertificate);
-        list.sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
-        setWarrantyCertificates(list);
-      },
-      (err) => {
-        console.warn('Warranty certificates read notice:', err.message);
-      }
-    );
-
     const doctorApptQuery = isAdmin
       ? query(collection(db, 'doctorAppointments'))
       : query(collection(db, 'doctorAppointments'), where('userId', '==', user.uid));
@@ -1096,44 +970,19 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     );
 
-    let unsubTechJobs = () => {};
-    if (user.emailVerified && user.email) {
-      unsubTechJobs = onSnapshot(
-        query(collection(db, 'bookings'), where('assignedTechnicianEmail', '==', user.email)),
-        (snap) => {
-          const list = snap.docs.map((d) => d.data() as BookingRecord);
-          list.sort((a, b) => {
-            const at = (a.createdAt as { seconds?: number } | undefined)?.seconds || 0;
-            const bt = (b.createdAt as { seconds?: number } | undefined)?.seconds || 0;
-            return bt - at;
-          });
-          setTechnicianAssignedBookings(list);
-        },
-        (err) => {
-          console.warn('Technician assigned bookings read notice:', err.message);
-        }
-      );
-    }
-
     return () => {
       cancelled = true;
       unsubProfile();
-      unsubBookings();
-      unsubAppliances();
+      unsubOrders();
       unsubTx();
       unsubMembership();
       unsubTickets();
-      unsubAreaRequests();
       unsubCustomers();
       unsubAllMemberships();
-      unsubTechnicians();
-      unsubWarranties();
       unsubDoctorAppointments();
-      unsubTechJobs();
     };
   }, [authReady, user, isAdmin]);
 
-  // Seed default appConfig when Admin logs in and none exists
   const adminSaveAppConfig = useCallback(
     async (next: Omit<AppConfigData, 'updatedAt'>) => {
       if (!isAdmin) return;
@@ -1142,15 +991,19 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
           id: 'global',
           membershipPlans: next.membershipPlans,
           enabledPaymentMethods: next.enabledPaymentMethods,
-          cashAfterServiceEnabled: Boolean(next.cashAfterServiceEnabled),
-          reminderIntervalsDays: next.reminderIntervalsDays,
-          pricingRules: next.pricingRules || DEFAULT_PRICING_RULES,
+          cashOnDeliveryEnabled: Boolean(next.cashOnDeliveryEnabled),
+          freeDeliveryThresholdINR: Math.max(0, Math.round(Number(next.freeDeliveryThresholdINR) || 499)),
+          deliveryFees: {
+            economy: Math.max(0, Math.round(Number(next.deliveryFees?.economy) || 15)),
+            standard: Math.max(0, Math.round(Number(next.deliveryFees?.standard) || 25)),
+            express: Math.max(0, Math.round(Number(next.deliveryFees?.express) || 39)),
+          },
           healthCheckupPackages:
             next.healthCheckupPackages || DEFAULT_HEALTH_CHECKUP_PACKAGES,
           updatedAt: serverTimestamp(),
         });
         playGlassSound(soundEnabled, 'success');
-        showToast('Platform membership, payment, pricing & Home Care configuration saved.');
+        showToast('Platform pharmacy, membership & payment configuration saved.');
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'appConfig/global');
       }
@@ -1164,57 +1017,49 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         id: DEFAULT_APP_CONFIG.id,
         membershipPlans: DEFAULT_APP_CONFIG.membershipPlans,
         enabledPaymentMethods: DEFAULT_APP_CONFIG.enabledPaymentMethods,
-        cashAfterServiceEnabled: DEFAULT_APP_CONFIG.cashAfterServiceEnabled,
-        reminderIntervalsDays: DEFAULT_APP_CONFIG.reminderIntervalsDays,
-        pricingRules: DEFAULT_APP_CONFIG.pricingRules,
+        cashOnDeliveryEnabled: DEFAULT_APP_CONFIG.cashOnDeliveryEnabled,
+        freeDeliveryThresholdINR: DEFAULT_APP_CONFIG.freeDeliveryThresholdINR,
+        deliveryFees: DEFAULT_APP_CONFIG.deliveryFees,
         healthCheckupPackages: DEFAULT_APP_CONFIG.healthCheckupPackages,
       });
     }
   }, [isAdmin, authReady, appConfigLoaded, firestoreAppConfig, adminSaveAppConfig]);
 
-  // Seed starter Service Areas into Firestore
-  const adminSeedStarterServiceAreas = useCallback(async () => {
+  const adminSeedPharmacyCatalog = useCallback(async () => {
     if (!isAdmin) return;
     try {
       const batch = writeBatch(db);
-      for (const area of DEFAULT_SERVICE_AREAS) {
-        batch.set(doc(db, 'serviceAreas', area.pincode), {
-          ...area,
+      for (const p of VERIFIED_PHARMACIES) {
+        batch.set(doc(db, 'pharmacies', p.id), {
+          ...p,
           updatedAt: serverTimestamp(),
         });
       }
-      await batch.commit();
-      try {
-        localStorage.setItem(AREAS_SEEDED_KEY, 'true');
-      } catch {
-        // Ignore storage errors
+      for (const staleId of STALE_UNPHOTOGRAPHED_IDS) {
+        batch.delete(doc(db, 'medicines', staleId));
       }
-      showToast('Starter service area PIN codes synchronized to Firestore.');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'serviceAreas');
-    }
-  }, [isAdmin, showToast]);
-
-  // Seed Firestore catalog once when admin connects and catalog is empty
-  const adminSeedCatalog = useCallback(async () => {
-    if (!isAdmin) return;
-    try {
-      const batch = writeBatch(db);
-      for (const srv of DEFAULT_SERVICES) {
-        const ref = doc(db, 'services', srv.id);
-        batch.set(ref, {
-          id: srv.id,
-          name: srv.name.slice(0, 80),
-          categoryGroup: srv.categoryGroup,
-          tagline: srv.tagline.slice(0, 140),
-          description: srv.description.slice(0, 500),
-          imageUrl: srv.imageUrl.slice(0, 300),
-          startingPrice: Number(srv.startingPrice),
-          rating: Number(srv.rating),
-          reviewCount: Number(srv.reviewCount),
-          durationEstimate: srv.durationEstimate.slice(0, 40),
-          isActive: srv.isActive,
-          subServices: srv.subServices,
+      for (const m of DEFAULT_MEDICINES) {
+        const safeImg =
+          m.imageUrl && m.imageUrl.length <= 250000 ? m.imageUrl : '';
+        const {
+          productType: _pt,
+          strength: _st,
+          usedFor: _uf,
+          warnings: _wn,
+          imageSource: _is,
+          ...baseFields
+        } = m;
+        batch.set(doc(db, 'medicines', m.id), {
+          ...baseFields,
+          ...buildSanitizedOptionalMedFields(m),
+          sellingPrice: Math.min(m.mrp, Math.max(1, m.sellingPrice)),
+          imageUrl: safeImg,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const amb of VERIFIED_AMBULANCE_SERVICES) {
+        batch.set(doc(db, 'ambulanceServices', amb.id), {
+          ...amb,
           updatedAt: serverTimestamp(),
         });
       }
@@ -1222,35 +1067,35 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         batch.set(doc(db, 'offers', offer.id), offer);
       }
       await batch.commit();
-      showToast('Service catalog & prices synchronized to Firestore.');
+      try {
+        localStorage.setItem(PHARMA_SEEDED_KEY, 'true');
+      } catch {
+        // Ignore storage errors
+      }
+      playGlassSound(soundEnabled, 'success');
+      showToast('Verified pharmacies, medicines & emergency ambulance directory synced to Firestore.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'services');
+      handleFirestoreError(err, OperationType.WRITE, 'pharmacies');
     }
-  }, [isAdmin, showToast]);
+  }, [isAdmin, soundEnabled, showToast]);
 
   useEffect(() => {
-    if (isAdmin && firestoreServices.length === 0 && authReady) {
-      void adminSeedCatalog();
-    }
-  }, [isAdmin, firestoreServices.length, authReady, adminSeedCatalog]);
-
-  useEffect(() => {
-    if (!isAdmin || !authReady || !serviceAreasLoaded) return;
+    if (!isAdmin || !authReady) return;
     let alreadySeeded = false;
     try {
-      alreadySeeded = localStorage.getItem(AREAS_SEEDED_KEY) === 'true';
+      alreadySeeded = localStorage.getItem(PHARMA_SEEDED_KEY) === 'true';
     } catch {
       alreadySeeded = false;
     }
-    if (serviceAreas.length === 0 && !alreadySeeded) {
-      void adminSeedStarterServiceAreas();
+    if (firestorePharmacies.length === 0 && firestoreMedicines.length === 0 && !alreadySeeded) {
+      void adminSeedPharmacyCatalog();
     }
   }, [
     isAdmin,
     authReady,
-    serviceAreasLoaded,
-    serviceAreas.length,
-    adminSeedStarterServiceAreas,
+    firestorePharmacies.length,
+    firestoreMedicines.length,
+    adminSeedPharmacyCatalog,
   ]);
 
   const appConfig: AppConfigData = useMemo(() => {
@@ -1260,10 +1105,19 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         ? firestoreAppConfig.membershipPlans
         : DEFAULT_APP_CONFIG.membershipPlans
     ).map((p) => {
-      const base = DEFAULT_MEMBERSHIP_PLANS.find((d) => d.id === p.id) || DEFAULT_MEMBERSHIP_PLANS[0];
+      const base =
+        DEFAULT_MEMBERSHIP_PLANS.find((d) => d.id === p.id) || DEFAULT_MEMBERSHIP_PLANS[0];
       return {
         ...base,
         ...p,
+        freeMedicineDelivery:
+          typeof p.freeMedicineDelivery === 'boolean'
+            ? p.freeMedicineDelivery
+            : base.freeMedicineDelivery,
+        pharmacyDiscountPercent:
+          typeof p.pharmacyDiscountPercent === 'number'
+            ? p.pharmacyDiscountPercent
+            : base.pharmacyDiscountPercent,
         doctorDiscountPercent:
           typeof p.doctorDiscountPercent === 'number'
             ? p.doctorDiscountPercent
@@ -1280,38 +1134,31 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
           typeof p.providerCoveredFreeConsultation === 'boolean'
             ? p.providerCoveredFreeConsultation
             : base.providerCoveredFreeConsultation,
-        acDiscountPercent:
-          typeof p.acDiscountPercent === 'number' ? p.acDiscountPercent : base.acDiscountPercent,
-        fridgeWasherDiscountPercent:
-          typeof p.fridgeWasherDiscountPercent === 'number'
-            ? p.fridgeWasherDiscountPercent
-            : base.fridgeWasherDiscountPercent,
-        installationDiscountPercent:
-          typeof p.installationDiscountPercent === 'number'
-            ? p.installationDiscountPercent
-            : base.installationDiscountPercent,
         renewalTerms: p.renewalTerms || base.renewalTerms,
       };
     });
+
+    const rawMethods =
+      firestoreAppConfig.enabledPaymentMethods?.length > 0
+        ? firestoreAppConfig.enabledPaymentMethods
+        : DEFAULT_APP_CONFIG.enabledPaymentMethods;
+
     return {
       id: 'global',
       membershipPlans: mergedPlans,
-      enabledPaymentMethods:
-        firestoreAppConfig.enabledPaymentMethods?.length > 0
-          ? firestoreAppConfig.enabledPaymentMethods
-          : DEFAULT_APP_CONFIG.enabledPaymentMethods,
-      cashAfterServiceEnabled:
-        typeof firestoreAppConfig.cashAfterServiceEnabled === 'boolean'
-          ? firestoreAppConfig.cashAfterServiceEnabled
+      enabledPaymentMethods: rawMethods,
+      cashOnDeliveryEnabled:
+        typeof firestoreAppConfig.cashOnDeliveryEnabled === 'boolean'
+          ? firestoreAppConfig.cashOnDeliveryEnabled
           : true,
-      reminderIntervalsDays: {
-        ...DEFAULT_APP_CONFIG.reminderIntervalsDays,
-        ...(firestoreAppConfig.reminderIntervalsDays || {}),
+      freeDeliveryThresholdINR:
+        typeof firestoreAppConfig.freeDeliveryThresholdINR === 'number'
+          ? firestoreAppConfig.freeDeliveryThresholdINR
+          : DEFAULT_APP_CONFIG.freeDeliveryThresholdINR,
+      deliveryFees: {
+        ...DEFAULT_APP_CONFIG.deliveryFees,
+        ...(firestoreAppConfig.deliveryFees || {}),
       },
-      pricingRules:
-        firestoreAppConfig.pricingRules && firestoreAppConfig.pricingRules.length > 0
-          ? firestoreAppConfig.pricingRules
-          : DEFAULT_PRICING_RULES,
       healthCheckupPackages:
         firestoreAppConfig.healthCheckupPackages &&
         firestoreAppConfig.healthCheckupPackages.length > 0
@@ -1321,38 +1168,71 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [firestoreAppConfig]);
 
-  const services = useMemo(() => {
-    if (firestoreServices.length > 0) {
-      const map = new window.Map<string, ServiceItem>();
-      for (const base of DEFAULT_SERVICES) {
-        map.set(base.id, base);
-      }
-      for (const fsItem of firestoreServices) {
-        const fallback = map.get(fsItem.id);
-        const resolvedImage =
-          fsItem.imageUrl && !fsItem.imageUrl.startsWith('/src/assets/images/')
-            ? fsItem.imageUrl
-            : fallback?.imageUrl || fsItem.imageUrl;
-        map.set(fsItem.id, {
-          ...fsItem,
-          imageUrl: resolvedImage,
-          applianceTypes:
-            fsItem.applianceTypes ||
-            fallback?.applianceTypes || ['Standard Model', 'Premium Model'],
-        });
-      }
-      return Array.from(map.values());
+  const pharmacies: VerifiedPharmacy[] = useMemo(() => {
+    const map = new window.Map<string, VerifiedPharmacy>();
+    for (const p of VERIFIED_PHARMACIES) {
+      map.set(p.id, p);
     }
-    return DEFAULT_SERVICES;
-  }, [firestoreServices]);
+    for (const fsP of firestorePharmacies) {
+      map.set(fsP.id, fsP);
+    }
+    return Array.from(map.values());
+  }, [firestorePharmacies]);
+
+  const medicines: MedicineItem[] = useMemo(() => {
+    const verifiedMap = new window.Map(
+      pharmacies.filter((p) => p.isVerified).map((p) => [p.id, p])
+    );
+    const map = new window.Map<string, MedicineItem>();
+    for (const base of DEFAULT_MEDICINES) {
+      map.set(base.id, {
+        ...base,
+        sellingPrice: Math.min(base.mrp, Math.max(1, base.sellingPrice)),
+      });
+    }
+    for (const fsItem of firestoreMedicines) {
+      const fallback = map.get(fsItem.id);
+      if (!fallback && (STALE_UNPHOTOGRAPHED_IDS.has(fsItem.id) || !isValidMedicineImageUrl(fsItem.imageUrl))) {
+        continue;
+      }
+      const safeMrp = Math.max(1, Number(fsItem.mrp) || fallback?.mrp || 1);
+      const safeSell = Math.min(safeMrp, Math.max(1, Number(fsItem.sellingPrice) || safeMrp));
+      const resolvedImage = isValidMedicineImageUrl(fsItem.imageUrl)
+        ? fsItem.imageUrl.trim()
+        : fallback?.imageUrl || '';
+      map.set(fsItem.id, {
+        ...(fallback || {}),
+        ...fsItem,
+        category: normalizeMedicineCategory(fsItem.category || fallback?.category),
+        productType: fsItem.productType || fallback?.productType,
+        strength: fsItem.strength || fallback?.strength,
+        usedFor: fsItem.usedFor || fallback?.usedFor,
+        warnings: fsItem.warnings || fallback?.warnings,
+        imageSource: fsItem.imageSource || fallback?.imageSource,
+        mrp: safeMrp,
+        sellingPrice: safeSell,
+        imageUrl: resolvedImage,
+      });
+    }
+    return Array.from(map.values()).filter((m) =>
+      isAdmin ? true : m.isActive && verifiedMap.has(m.pharmacyId)
+    );
+  }, [firestoreMedicines, pharmacies, isAdmin]);
+
+  const ambulanceServices: AmbulanceService[] = useMemo(() => {
+    const map = new window.Map<string, AmbulanceService>();
+    for (const amb of VERIFIED_AMBULANCE_SERVICES) {
+      map.set(amb.id, amb);
+    }
+    for (const fsAmb of firestoreAmbulances) {
+      map.set(fsAmb.id, fsAmb);
+    }
+    return Array.from(map.values());
+  }, [firestoreAmbulances]);
 
   const offers = useMemo(() => {
     return firestoreOffers.length > 0 ? firestoreOffers : DEFAULT_OFFERS;
   }, [firestoreOffers]);
-
-  const reviews = useMemo(() => {
-    return [...firestoreReviews, ...DEFAULT_REVIEWS];
-  }, [firestoreReviews]);
 
   const profile: UserProfile = useMemo(() => {
     if (remoteProfile) {
@@ -1361,7 +1241,10 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         familyMembers: Array.isArray(remoteProfile.familyMembers)
           ? remoteProfile.familyMembers
           : [],
-        email: (user?.emailVerified && user.email) ? user.email : remoteProfile.email,
+        favouriteMedicineIds: Array.isArray(remoteProfile.favouriteMedicineIds)
+          ? remoteProfile.favouriteMedicineIds
+          : localPrefs.favouriteMedicineIds,
+        email: user?.emailVerified && user.email ? user.email : remoteProfile.email,
       };
     }
     return {
@@ -1372,7 +1255,7 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       photoUrl: user?.photoURL || '',
       savedAddresses: localPrefs.savedAddresses,
       familyMembers: [],
-      favouriteServiceIds: localPrefs.favouriteServiceIds,
+      favouriteMedicineIds: localPrefs.favouriteMedicineIds,
       theme: localPrefs.theme,
       language: localPrefs.language,
       notificationsEnabled: localPrefs.notificationsEnabled,
@@ -1382,7 +1265,6 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [remoteProfile, user, localPrefs]);
 
-  // Auto-sync verified Firebase Auth email to Firestore profile if changed
   useEffect(() => {
     if (
       authReady &&
@@ -1464,32 +1346,6 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     consultationsUsedThisPeriod,
   ]);
 
-  const getServiceMemberDiscountPercent = useCallback(
-    (serviceId: string, subServiceName = '') => {
-      if (membership.status !== 'active' || membership.tier === 'free') return 0;
-      const lowerSub = subServiceName.toLowerCase();
-      if (
-        lowerSub.includes('install') ||
-        lowerSub.includes('uninstall') ||
-        serviceId === 'tv-installation' ||
-        serviceId === 'cctv'
-      ) {
-        return activeMembershipPlan.installationDiscountPercent || activeMembershipPlan.discountPercent;
-      }
-      if (serviceId === 'air-conditioner') {
-        return activeMembershipPlan.acDiscountPercent || activeMembershipPlan.discountPercent;
-      }
-      if (serviceId === 'refrigerator' || serviceId === 'washing-machine') {
-        return (
-          activeMembershipPlan.fridgeWasherDiscountPercent ||
-          activeMembershipPlan.discountPercent
-        );
-      }
-      return activeMembershipPlan.discountPercent;
-    },
-    [membership.status, membership.tier, activeMembershipPlan]
-  );
-
   const getDoctorDiscountPreview = useCallback(
     (doctor: KeralaDoctor): DoctorDiscountPreview => {
       const baseFeeINR = Math.max(0, Number(doctor.consultationFeeINR) || 0);
@@ -1550,42 +1406,33 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     [membership.status, membership.tier, consultationsRemaining, activeMembershipPlan]
   );
 
-  // Dynamic maintenance reminder notifications generated from real user appliances
   const notifications: AppNotification[] = useMemo(() => {
-    const userAppliances = user
-      ? appliances.filter((a) => a.userId === user.uid && a.remindersEnabled)
-      : [];
-    const reminderAlerts: AppNotification[] = [];
-    for (const appItem of userAppliances) {
-      const targetDate = appItem.customReminderDate || appItem.nextServiceDate;
-      if (!targetDate) continue;
-      const delta = daysUntilIso(targetDate);
-      if (delta <= 14) {
-        const id = `rem-${appItem.id}-${targetDate}`;
-        reminderAlerts.push({
-          id,
-          title:
-            delta < 0
-              ? `Overdue: ${appItem.name}`
-              : delta === 0
-              ? `Due Today: ${appItem.name}`
-              : `Upcoming Care (${delta}d): ${appItem.name}`,
-          body:
-            delta < 0
-              ? `Recommended maintenance was ${Math.abs(delta)} day(s) ago (${targetDate}). Book in Home Care.`
-              : `Scheduled maintenance date is ${targetDate}.`,
-          timeLabel: delta < 0 ? 'Overdue' : delta === 0 ? 'Today' : `In ${delta}d`,
-          unread: !readNotifIds[id],
-          type: 'reminder',
-        });
-      }
-    }
-    const merged = [...reminderAlerts, ...extraNotifications].map((n) => ({
+    const orderAlerts: AppNotification[] = medicineOrders
+      .slice(0, 4)
+      .map((order) => ({
+        id: `ord-${order.id}-${order.status}`,
+        title:
+          order.status === 'delivered'
+            ? `Order Delivered: ${order.id}`
+            : order.status === 'out_for_delivery'
+              ? `Out for Delivery: ${order.id}`
+              : order.status === 'approved_and_packed'
+                ? `Approved & Packed: ${order.id}`
+                : order.status === 'pharmacy_reviewing'
+                  ? `Pharmacist Reviewing: ${order.id}`
+                  : `Order Received: ${order.id}`,
+        body: `${order.items.length} medicine(s) from ${order.pharmacyName} · ${order.estimatedDeliveryLabel}`,
+        timeLabel: order.status.replace(/_/g, ' '),
+        unread: !readNotifIds[`ord-${order.id}-${order.status}`],
+        type: 'order',
+      }));
+
+    const merged = [...orderAlerts, ...extraNotifications].map((n) => ({
       ...n,
       unread: n.unread && !readNotifIds[n.id],
     }));
     return merged;
-  }, [appliances, user, extraNotifications, readNotifIds]);
+  }, [medicineOrders, extraNotifications, readNotifIds]);
 
   const signInWithGoogle = useCallback(async (): Promise<User | null> => {
     try {
@@ -1609,7 +1456,7 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
   const signOutUser = useCallback(async () => {
     try {
       await signOut(auth);
-      showToast('Signed out of SERVEON.');
+      showToast('Signed out of MEDICARE PLUS.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to sign out.');
     }
@@ -1636,15 +1483,8 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       playTap();
       setLocalPrefs((prev) => ({ ...prev, theme }));
       await syncUserPatch({ theme });
-      showToast(
-        theme === 'light'
-          ? 'Light Glass theme applied'
-          : theme === 'dark'
-          ? 'Dark Glass theme applied'
-          : 'Aurora Glass theme applied'
-      );
     },
-    [playTap, syncUserPatch, showToast]
+    [playTap, syncUserPatch]
   );
 
   const updatePreferences = useCallback(
@@ -1660,36 +1500,32 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         >
       >
     ) => {
-      triggerHaptic(8);
       setLocalPrefs((prev) => ({ ...prev, ...patch }));
       await syncUserPatch(patch);
+      showToast('Preferences saved');
     },
-    [syncUserPatch]
+    [syncUserPatch, showToast]
   );
 
   const requestEmailChangeVerification = useCallback(
-    async (rawEmail: string) => {
-      if (!auth.currentUser || !user) {
+    async (newEmailRaw: string) => {
+      if (!user || !auth.currentUser) {
         setSignInOpen(true);
-        throw new Error('Please sign in first to update your account email.');
+        throw new Error('Please sign in first before changing your email address.');
       }
-      const cleanEmail = rawEmail.trim().toLowerCase();
-      const emailRegex = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+      const cleanEmail = newEmailRaw.trim();
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(cleanEmail)) {
-        throw new Error('Please enter a valid email address format.');
+        throw new Error('Enter a valid email address (for example, name@gmail.com).');
       }
-      if (!cleanEmail.endsWith('@gmail.com') && !cleanEmail.endsWith('@googlemail.com')) {
-        throw new Error('Please enter a valid Gmail address (@gmail.com).');
+      if (cleanEmail.toLowerCase() === (user.email || '').toLowerCase()) {
+        throw new Error('That email address is already linked to your MEDICARE PLUS account.');
       }
-      if (cleanEmail === (auth.currentUser.email || '').toLowerCase()) {
-        throw new Error('New Gmail address must be different from your current email.');
-      }
-
       try {
         await verifyBeforeUpdateEmail(auth.currentUser, cleanEmail);
         setPendingEmailChange(cleanEmail);
         playGlassSound(soundEnabled, 'success');
-        showToast(`Verification link sent to ${cleanEmail}. Please open your Gmail inbox to verify.`);
+        showToast(`Verification link sent to ${cleanEmail}. Check your inbox.`);
       } catch (err) {
         const code = (err as { code?: string })?.code || '';
         if (code === 'auth/requires-recent-login') {
@@ -1697,16 +1533,8 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
           await verifyBeforeUpdateEmail(auth.currentUser, cleanEmail);
           setPendingEmailChange(cleanEmail);
           playGlassSound(soundEnabled, 'success');
-          showToast(`Verification link sent to ${cleanEmail}. Check your Gmail inbox.`);
+          showToast(`Verification link sent to ${cleanEmail}.`);
           return;
-        }
-        if (code === 'auth/email-already-in-use') {
-          throw new Error('That Gmail address is already associated with another SERVEON account.');
-        }
-        if (code === 'auth/operation-not-allowed') {
-          throw new Error(
-            'Email update verification requires Email Enumeration Protection adjustments or passwordless email-change enabled in Firebase Console. Your previous email remains unchanged.'
-          );
         }
         throw new Error(
           err instanceof Error
@@ -1725,44 +1553,28 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       await auth.currentUser.getIdToken(true);
     } catch {
       throw new Error(
-        'Session refreshed on the server after verification. Please sign in again with your new Gmail to load it everywhere.'
+        'Session refreshed after verification. Please sign in again with your new Gmail to load it everywhere.'
       );
     }
-
     const updatedAuthEmail = (auth.currentUser.email || '').trim();
     if (updatedAuthEmail.toLowerCase() !== pendingEmailChange.toLowerCase()) {
       return false;
     }
-
     try {
       await updateDoc(doc(db, 'users', auth.currentUser.uid), {
         email: updatedAuthEmail.slice(0, 120),
         updatedAt: serverTimestamp(),
       });
-
-      const myActiveBookings = bookings.filter((b) => b.userId === auth.currentUser?.uid && !b.isDemoPreview);
-      if (myActiveBookings.length > 0) {
-        const batch = writeBatch(db);
-        myActiveBookings.slice(0, 20).forEach((b) => {
-          batch.update(doc(db, 'bookings', b.id), {
-            customerEmail: updatedAuthEmail.slice(0, 120),
-            updatedAt: serverTimestamp(),
-          });
-        });
-        await batch.commit();
-      }
-
       setUser(auth.currentUser);
       setPendingEmailChange(null);
       playGlassSound(soundEnabled, 'success');
-      triggerHaptic([12, 28, 12]);
       showToast(`Email verified and updated to ${updatedAuthEmail}!`);
       return true;
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
       return false;
     }
-  }, [pendingEmailChange, bookings, soundEnabled, showToast]);
+  }, [pendingEmailChange, soundEnabled, showToast]);
 
   const cancelPendingEmailChange = useCallback(() => {
     setPendingEmailChange(null);
@@ -1770,15 +1582,10 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateProfileDetails = useCallback(
     async (patch: { fullName: string; phone: string; photoUrl?: string }) => {
-      const fullName = patch.fullName.trim().slice(0, 80) || 'SERVEON Customer';
+      const fullName = patch.fullName.trim().slice(0, 80) || 'MEDICARE PLUS Patient';
       const phone = patch.phone.trim().slice(0, 24);
       const photoUrl = (patch.photoUrl || '').trim().slice(0, 500);
-
-      setLocalPrefs((prev) => ({
-        ...prev,
-        guestName: fullName,
-        guestPhone: phone,
-      }));
+      setLocalPrefs((prev) => ({ ...prev, guestName: fullName, guestPhone: phone }));
       await syncUserPatch({ fullName, phone, photoUrl });
       playGlassSound(soundEnabled, 'success');
       showToast('Profile updated');
@@ -1822,18 +1629,18 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, syncUserPatch, soundEnabled, showToast]
   );
 
-  const toggleFavouriteService = useCallback(
-    async (serviceId: string) => {
+  const toggleFavouriteMedicine = useCallback(
+    async (medicineId: string) => {
       playTap();
-      const exists = profile.favouriteServiceIds.includes(serviceId);
+      const exists = profile.favouriteMedicineIds.includes(medicineId);
       const next = exists
-        ? profile.favouriteServiceIds.filter((id) => id !== serviceId)
-        : [...profile.favouriteServiceIds, serviceId].slice(0, 30);
-      setLocalPrefs((prev) => ({ ...prev, favouriteServiceIds: next }));
-      await syncUserPatch({ favouriteServiceIds: next });
-      showToast(exists ? 'Removed from favourites' : 'Saved to favourites');
+        ? profile.favouriteMedicineIds.filter((id) => id !== medicineId)
+        : [...profile.favouriteMedicineIds, medicineId].slice(0, 50);
+      setLocalPrefs((prev) => ({ ...prev, favouriteMedicineIds: next }));
+      await syncUserPatch({ favouriteMedicineIds: next });
+      showToast(exists ? 'Removed from saved medicines' : 'Saved medicine to favourites');
     },
-    [playTap, profile.favouriteServiceIds, syncUserPatch, showToast]
+    [playTap, profile.favouriteMedicineIds, syncUserPatch, showToast]
   );
 
   const setSelectedCity = useCallback((city: string) => {
@@ -1845,10 +1652,7 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!clean) return;
     setLocalPrefs((prev) => ({
       ...prev,
-      recentSearches: [
-        clean,
-        ...prev.recentSearches.filter((t) => t !== clean),
-      ].slice(0, 5),
+      recentSearches: [clean, ...prev.recentSearches.filter((t) => t !== clean)].slice(0, 5),
     }));
   }, []);
 
@@ -1863,679 +1667,634 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearLocalCache = useCallback(() => {
     localStorage.removeItem(LS_KEY);
+    localStorage.removeItem(CART_LS_KEY);
+    localStorage.removeItem(SAVED_HOSPITALS_LS_KEY);
+    localStorage.removeItem(RECENT_HOSPITALS_LS_KEY);
     setLocalPrefs(loadLocalPrefs());
-    showToast('Local cache & offline preferences reset.');
+    setCart([]);
+    setSavedHospitalsOffline([]);
+    setRecentHospitals([]);
+    showToast('Local cache & cart cleared.');
   }, [showToast]);
 
-  const setCheckedPincode = useCallback((pincode: string) => {
-    setLocalPrefs((prev) => ({
-      ...prev,
-      checkedPincode: pincode.replace(/\D/g, '').slice(0, 6),
-    }));
-  }, []);
-
-  const checkPincodeAvailability = useCallback(
-    (rawPin: string): PincodeAvailabilityResult => {
-      const cleanPin = rawPin.replace(/\D/g, '').slice(0, 6);
-      if (!validateIndianPincode(cleanPin)) {
-        return {
-          pincode: cleanPin,
-          valid: false,
-          available: false,
-          reason: 'invalid_format',
-          area: null,
-          supportedServices: [],
-        };
-      }
-
-      const area = serviceAreas.find((a) => a.pincode === cleanPin) || null;
-      if (!area) {
-        return {
-          pincode: cleanPin,
-          valid: true,
-          available: false,
-          reason: 'not_covered',
-          area: null,
-          supportedServices: [],
-        };
-      }
-
-      if (!area.isActive) {
-        return {
-          pincode: cleanPin,
-          valid: true,
-          available: false,
-          reason: 'inactive',
-          area,
-          supportedServices: [],
-        };
-      }
-
-      if (area.technicianStatus === 'unavailable') {
-        return {
-          pincode: cleanPin,
-          valid: true,
-          available: false,
-          reason: 'no_technicians',
-          area,
-          supportedServices: [],
-        };
-      }
-
-      const supportedServices = services.filter(
-        (srv) => srv.isActive && area.supportedServiceIds.includes(srv.id)
-      );
-
-      if (supportedServices.length === 0) {
-        return {
-          pincode: cleanPin,
-          valid: true,
-          available: false,
-          reason: 'no_services',
-          area,
-          supportedServices: [],
-        };
-      }
-
-      return {
-        pincode: cleanPin,
-        valid: true,
-        available: true,
-        reason: 'available',
-        area,
-        supportedServices,
-      };
-    },
-    [serviceAreas, services]
+  const savedHospitalIds = useMemo(
+    () => savedHospitalsOffline.map((h) => h.id),
+    [savedHospitalsOffline]
   );
 
-  const submitAreaInterestRequest = useCallback(
-    async (input: SubmitAreaRequestInput): Promise<AreaRequest> => {
+  const toggleSavedHospital = useCallback(
+    (hospital: KeralaHospital) => {
+      playTap();
+      setSavedHospitalsOffline((prev) => {
+        const exists = prev.some((h) => h.id === hospital.id);
+        if (exists) {
+          showToast(`Removed ${hospital.name} from saved hospitals.`);
+          return prev.filter((h) => h.id !== hospital.id);
+        }
+        showToast(`Saved ${hospital.name} for offline reference.`);
+        return [hospital, ...prev].slice(0, 20);
+      });
+    },
+    [playTap, showToast]
+  );
+
+  const recordViewedHospital = useCallback((hospital: KeralaHospital) => {
+    setRecentHospitals((prev) =>
+      [hospital, ...prev.filter((h) => h.id !== hospital.id)].slice(0, 8)
+    );
+  }, []);
+
+  const requestUserLocation = useCallback(
+    async (silent = false): Promise<{ lat: number; lng: number } | null> => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setLocationStatus('unavailable');
+        if (!silent) {
+          showToast('Device GPS location is not available in this browser.');
+        }
+        return null;
+      }
+      setLocationStatus('requesting');
+      return new Promise((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const coords = {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+            };
+            setUserCoords(coords);
+            setLocationStatus('granted');
+            if (!silent) {
+              showToast('Location updated to calculate straight-line hospital distance.');
+            }
+            resolve(coords);
+          },
+          () => {
+            setLocationStatus('denied');
+            if (!silent) {
+              showToast('Location permission declined. Showing verified Kerala hospitals.');
+            }
+            resolve(null);
+          },
+          { enableHighAccuracy: false, timeout: 9000, maximumAge: 180000 }
+        );
+      });
+    },
+    [showToast]
+  );
+
+  const setAppointmentRemindersEnabled = useCallback((enabled: boolean) => {
+    setLocalPrefs((prev) => ({ ...prev, appointmentRemindersEnabled: enabled }));
+    showToast(enabled ? 'Appointment reminders enabled.' : 'Appointment reminders paused.');
+  }, [showToast]);
+
+  const requestBrowserNotificationPermission = useCallback(async (): Promise<
+    NotificationPermission | 'unsupported'
+  > => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotificationPermission('unsupported');
+      showToast('Browser notifications are not supported on this device.');
+      return 'unsupported';
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setNotificationPermission(result);
+      if (result === 'granted') {
+        setLocalPrefs((prev) => ({
+          ...prev,
+          notificationsEnabled: true,
+          appointmentRemindersEnabled: true,
+        }));
+        triggerBrowserNotification(
+          'MEDICARE PLUS Appointment Reminders Enabled',
+          'You will receive local browser reminders while MEDICARE PLUS is open for upcoming visits.'
+        );
+        showToast('Browser appointment notifications enabled.');
+      } else {
+        showToast('Notification permission was not granted. In-app reminders remain active.');
+      }
+      return result;
+    } catch {
+      return Notification.permission;
+    }
+  }, [showToast]);
+
+  const sendAppointmentReminderPreview = useCallback(
+    (appointment: DoctorAppointment) => {
+      const title = `Appointment Reminder: ${appointment.doctorName}`;
+      const body = `${appointment.appointmentDate} at ${appointment.appointmentTime} · ${appointment.hospitalName}`;
+      pushNotification(title, body, 'booking');
+      const sentBrowser = triggerBrowserNotification(title, body, `apt-${appointment.id}`);
+      showToast(
+        sentBrowser
+          ? 'Browser & in-app reminder sent.'
+          : 'In-app reminder added to your notifications bell.'
+      );
+    },
+    [pushNotification, showToast]
+  );
+
+  useEffect(() => {
+    if (!localPrefs.appointmentRemindersEnabled || !localPrefs.notificationsEnabled) return;
+    if (doctorAppointments.length === 0) return;
+
+    for (const apt of doctorAppointments) {
+      if (apt.status !== 'confirmed') continue;
+      if (remindedAppointmentIdsRef.current.has(apt.id)) continue;
+      const diff = daysUntilIso(apt.appointmentDate);
+      if (diff >= 0 && diff <= 1) {
+        remindedAppointmentIdsRef.current.add(apt.id);
+        const dayWord = diff === 0 ? 'Today' : 'Tomorrow';
+        const title = `${dayWord}: ${apt.doctorName}`;
+        const body = `${apt.appointmentTime} · ${apt.hospitalName} (${apt.consultationMode})`;
+        pushNotification(title, body, 'booking');
+        triggerBrowserNotification(title, body, `apt-${apt.id}`);
+      }
+    }
+  }, [
+    doctorAppointments,
+    localPrefs.appointmentRemindersEnabled,
+    localPrefs.notificationsEnabled,
+    pushNotification,
+  ]);
+
+  // Cart Operations
+  const addToCart = useCallback(
+    (medicine: MedicineItem, delta = 1) => {
+      if (!medicine.inStock || medicine.stockQty <= 0) {
+        showToast(`${medicine.name} is currently out of stock.`);
+        return;
+      }
+      playTap();
+      setCart((prev) => {
+        const existing = prev.find((i) => i.medicineId === medicine.id);
+        if (existing) {
+          const nextQty = Math.min(medicine.stockQty, Math.max(0, existing.quantity + delta));
+          if (nextQty <= 0) {
+            return prev.filter((i) => i.medicineId !== medicine.id);
+          }
+          return prev.map((i) =>
+            i.medicineId === medicine.id ? { ...i, quantity: nextQty } : i
+          );
+        }
+        if (delta <= 0) return prev;
+        return [...prev, { medicineId: medicine.id, quantity: Math.min(medicine.stockQty, delta) }];
+      });
+      if (delta > 0) {
+        showToast(`Added ${medicine.name} to cart`);
+      }
+    },
+    [playTap, showToast]
+  );
+
+  const updateCartQty = useCallback(
+    (medicineId: string, qty: number) => {
+      const med = medicines.find((m) => m.id === medicineId);
+      const maxQty = med ? med.stockQty : 20;
+      if (qty <= 0) {
+        setCart((prev) => prev.filter((i) => i.medicineId !== medicineId));
+        return;
+      }
+      setCart((prev) =>
+        prev.map((i) =>
+          i.medicineId === medicineId ? { ...i, quantity: Math.min(maxQty, qty) } : i
+        )
+      );
+    },
+    [medicines]
+  );
+
+  const removeFromCart = useCallback((medicineId: string) => {
+    setCart((prev) => prev.filter((i) => i.medicineId !== medicineId));
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCart([]);
+  }, []);
+
+  const cartItemsDetailed = useMemo(() => {
+    const medMap = new window.Map(medicines.map((m) => [m.id, m]));
+    const pharmMap = new window.Map(pharmacies.map((p) => [p.id, p]));
+    return cart
+      .map((item) => {
+        const medicine = medMap.get(item.medicineId);
+        if (!medicine) return null;
+        return {
+          item,
+          medicine,
+          pharmacy: pharmMap.get(medicine.pharmacyId) || null,
+        };
+      })
+      .filter((x): x is { item: CartItem; medicine: MedicineItem; pharmacy: VerifiedPharmacy | null } => Boolean(x));
+  }, [cart, medicines, pharmacies]);
+
+  const cartTotalQty = useMemo(
+    () => cartItemsDetailed.reduce((sum, entry) => sum + entry.item.quantity, 0),
+    [cartItemsDetailed]
+  );
+
+  const cartRequiresPrescription = useMemo(
+    () => cartItemsDetailed.some((entry) => entry.medicine.prescriptionRequired),
+    [cartItemsDetailed]
+  );
+
+  const cartSubtotalINR = useMemo(
+    () =>
+      cartItemsDetailed.reduce(
+        (sum, entry) => sum + entry.medicine.sellingPrice * entry.item.quantity,
+        0
+      ),
+    [cartItemsDetailed]
+  );
+
+  const cartMrpTotalINR = useMemo(
+    () =>
+      cartItemsDetailed.reduce(
+        (sum, entry) => sum + entry.medicine.mrp * entry.item.quantity,
+        0
+      ),
+    [cartItemsDetailed]
+  );
+
+  const computeDeliveryCharge = useCallback(
+    (tier: DeliveryTierId, subtotalINR: number) => {
+      const baseFee = Math.max(0, appConfig.deliveryFees?.[tier] ?? DELIVERY_TIERS.find((t) => t.id === tier)?.feeINR ?? 25);
+      const isPlusActive = membership.status === 'active' && membership.tier !== 'free';
+      const waivedByPlus = Boolean(
+        isPlusActive && activeMembershipPlan.freeMedicineDelivery && (tier === 'standard' || tier === 'economy')
+      );
+      const waivedByThreshold = Boolean(
+        tier === 'standard' && subtotalINR >= (appConfig.freeDeliveryThresholdINR || 499)
+      );
+      return {
+        chargeINR: waivedByPlus || waivedByThreshold ? 0 : baseFee,
+        waivedByPlus,
+        waivedByThreshold,
+      };
+    },
+    [appConfig.deliveryFees, appConfig.freeDeliveryThresholdINR, membership.status, membership.tier, activeMembershipPlan.freeMedicineDelivery]
+  );
+
+  const createMedicineOrder = useCallback(
+    async (input: CreateMedicineOrderInput): Promise<MedicineOrder> => {
       if (!user || !user.emailVerified) {
         setSignInOpen(true);
-        throw new Error('Please sign in with Google to register a Notify Me request.');
+        throw new Error('Please sign in with Google to place a pharmacy medicine order.');
+      }
+
+      if (cartItemsDetailed.length === 0) {
+        throw new Error('Your medicine cart is empty.');
       }
 
       const cleanPin = input.pincode.replace(/\D/g, '').slice(0, 6);
       if (!validateIndianPincode(cleanPin)) {
-        throw new Error('Please enter a valid 6-digit Indian PIN code.');
+        throw new Error('Please enter a valid 6-digit Indian PIN code for delivery.');
       }
 
-      const id = `REQ-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
-      const payload = {
-        id,
-        userId: user.uid,
-        pincode: cleanPin,
-        state: (input.state || '').trim().slice(0, 80),
-        district: (input.district || '').trim().slice(0, 80),
-        city: (input.city || '').trim().slice(0, 80),
-        customerName: (
-          input.customerName ||
-          profile.fullName ||
-          user.displayName ||
-          'Customer'
-        )
-          .trim()
-          .slice(0, 80),
-        customerEmail: (user.email || '').slice(0, 120),
-        customerPhone: (input.customerPhone || profile.phone || '')
-          .trim()
-          .slice(0, 24),
-        requestedServiceId: (input.requestedServiceId || '').trim().slice(0, 64),
-        requestedServiceName: (
-          input.requestedServiceName || 'All Home Services'
-        )
-          .trim()
-          .slice(0, 80),
-        notes: (input.notes || '').trim().slice(0, 300),
-        status: 'waiting' as const,
-        createdAt: serverTimestamp(),
-      };
-
-      try {
-        await setDoc(doc(db, 'areaRequests', id), payload);
-        playGlassSound(soundEnabled, 'success');
-        triggerHaptic([12, 25, 12]);
-        showToast(`Notify Me registered for PIN ${cleanPin}`);
-        return {
-          ...payload,
-          createdAt: new Date(),
-        };
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `areaRequests/${id}`);
-      }
-    },
-    [user, profile.fullName, profile.phone, soundEnabled, showToast]
-  );
-
-  const createBooking = useCallback(
-    async (input: CreateBookingInput): Promise<BookingRecord> => {
-      if (!user || !user.emailVerified) {
-        setSignInOpen(true);
-        throw new Error('Please sign in with Google to confirm a real booking.');
+      const cleanName = input.customerName.trim().slice(0, 80);
+      const cleanPhone = input.customerPhone.trim().slice(0, 24);
+      const cleanAddress = input.addressLine.trim().slice(0, 240);
+      if (!cleanName || cleanPhone.length < 6 || cleanAddress.length < 4) {
+        throw new Error('Please enter recipient name, valid mobile number, and full delivery address.');
       }
 
-      const cleanPin = input.pincode.trim();
-      if (!validateIndianPincode(cleanPin)) {
-        throw new Error('Please provide a valid 6-digit Indian PIN code.');
+      // Verify stock, legal MRP <= sellingPrice, and verified pharmacy status
+      const orderItems: MedicineOrderItem[] = [];
+      let primaryPharmacy: VerifiedPharmacy | null = null;
+      let mrpTotalINR = 0;
+      let subtotalINR = 0;
+      let rxRequired = false;
+
+      for (const entry of cartItemsDetailed) {
+        const { item, medicine, pharmacy } = entry;
+        if (!pharmacy || !pharmacy.isVerified) {
+          throw new Error(`${medicine.name} cannot be ordered because its dispensing pharmacy is not verified.`);
+        }
+        if (!medicine.inStock || medicine.stockQty < item.quantity) {
+          throw new Error(`Insufficient stock for ${medicine.name}. Available quantity: ${medicine.stockQty}.`);
+        }
+        if (medicine.sellingPrice > medicine.mrp) {
+          throw new Error(`Pricing error on ${medicine.name}: selling price cannot exceed legal MRP.`);
+        }
+        if (!primaryPharmacy) {
+          primaryPharmacy = pharmacy;
+        }
+        if (medicine.prescriptionRequired) {
+          rxRequired = true;
+        }
+        const lineTotal = medicine.sellingPrice * item.quantity;
+        mrpTotalINR += medicine.mrp * item.quantity;
+        subtotalINR += lineTotal;
+        orderItems.push({
+          medicineId: medicine.id,
+          name: medicine.name,
+          genericComposition: medicine.genericComposition,
+          manufacturer: medicine.manufacturer,
+          packSize: medicine.packSize,
+          pharmacyId: pharmacy.id,
+          pharmacyName: pharmacy.name,
+          quantity: item.quantity,
+          mrp: medicine.mrp,
+          unitPrice: medicine.sellingPrice,
+          lineTotal,
+          prescriptionRequired: medicine.prescriptionRequired,
+        });
       }
 
-      const availability = checkPincodeAvailability(cleanPin);
-      if (!availability.available || !availability.area) {
-        throw new Error(
-          `SERVEON is not currently active in PIN ${cleanPin}. Please choose an active service area or tap Notify Me.`
-        );
-      }
-      if (!availability.area.supportedServiceIds.includes(input.service.id)) {
-        throw new Error(
-          `${input.service.name} is not currently offered in PIN ${cleanPin}.`
-        );
+      const cleanPrescriptionImg = (input.prescriptionImageUrl || '').trim();
+      if (rxRequired && cleanPrescriptionImg.length < 10) {
+        throw new Error('A doctor prescription upload is mandatory because your order contains prescription medicine(s).');
       }
 
-      const todayIso = new Date().toISOString().slice(0, 10);
-      if (input.preferredDate < todayIso) {
-        throw new Error('Please choose today or an upcoming date for your booking.');
-      }
-
-      if (input.preferredDate === todayIso) {
-        const slotStartHourMap: Record<string, number> = {
-          '09:00 AM – 11:00 AM': 11,
-          '11:30 AM – 01:30 PM': 13.5,
-          '02:00 PM – 04:00 PM': 16,
-          '04:30 PM – 06:30 PM': 18.5,
-          '07:00 PM – 08:30 PM': 20.5,
-        };
-        const slotEndHour = slotStartHourMap[input.timeSlot];
-        const currentHour = new Date().getHours() + new Date().getMinutes() / 60;
-        if (slotEndHour && currentHour >= slotEndHour - 0.5) {
+      let verifiedRxRecord: RxVerificationRecord | undefined;
+      if (rxRequired) {
+        const candidate = input.rxVerification;
+        if (
+          !candidate ||
+          !candidate.medicineName.trim() ||
+          !candidate.strength.trim() ||
+          !candidate.dosage.trim() ||
+          !candidate.frequency.trim() ||
+          !candidate.duration.trim() ||
+          !candidate.checkedMedicineName ||
+          !candidate.checkedStrength ||
+          !candidate.checkedDosage ||
+          !candidate.checkedFrequency ||
+          !candidate.checkedDuration ||
+          !candidate.reviewedAgainstOriginal
+        ) {
           throw new Error(
-            `The "${input.timeSlot}" slot for today has already passed or closes shortly. Please select a later slot or tomorrow.`
+            'Complete all 5 manual fields and comparison checkboxes in the Prescription Reader before placing a prescription order.'
           );
+        }
+
+        const token = await user.getIdToken();
+        const verifyResp = await fetch('/api/prescriptions/verify', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            rxVerification: {
+              ...candidate,
+              pharmacistOrPrescriberCheckStatus: 'pending_review',
+            },
+          }),
+        });
+        const verifyJson = (await verifyResp.json().catch(() => ({}))) as {
+          verified?: boolean;
+          rxVerification?: RxVerificationRecord;
+          error?: string;
+        };
+        if (!verifyResp.ok || !verifyJson.verified || !verifyJson.rxVerification) {
+          throw new Error(
+            verifyJson.error ||
+              'Server prescription verification check failed. Please review your 5 prescription fields.'
+          );
+        }
+        verifiedRxRecord = verifyJson.rxVerification;
+      }
+
+      const cleanPromo = (input.promoCode || '').trim().toUpperCase().slice(0, 24);
+      let promoDiscount = 0;
+      if (cleanPromo) {
+        const matchedOffer = offers.find(
+          (o) => o.isActive && o.code.toUpperCase() === cleanPromo && subtotalINR >= o.minOrderAmount
+        );
+        if (matchedOffer) {
+          promoDiscount =
+            matchedOffer.discountType === 'flat'
+              ? matchedOffer.discountValue
+              : Math.round((subtotalINR * matchedOffer.discountValue) / 100);
         }
       }
 
-      const duplicateSlot = bookings.find(
-        (b) =>
-          b.userId === user.uid &&
-          !b.isDemoPreview &&
-          b.status !== 'cancelled' &&
-          b.status !== 'completed' &&
-          b.preferredDate === input.preferredDate &&
-          b.timeSlot === input.timeSlot
-      );
-      if (duplicateSlot) {
-        throw new Error(
-          `You already have an active booking (${duplicateSlot.id} · ${duplicateSlot.serviceName}) scheduled for ${input.preferredDate} at ${input.timeSlot}. Please pick another slot to avoid double-booking.`
-        );
-      }
+      const isPlusActive = membership.status === 'active' && membership.tier !== 'free';
+      const plusDiscount = isPlusActive && activeMembershipPlan.pharmacyDiscountPercent > 0
+        ? Math.round((subtotalINR * activeMembershipPlan.pharmacyDiscountPercent) / 100)
+        : 0;
+      const rawDiscount = Math.max(promoDiscount, plusDiscount);
+      const discountAmount = subtotalINR > 1 ? Math.min(rawDiscount, subtotalINR - 1) : 0;
 
-      const id = `SRV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const invoiceNumber = `INV-${id}`;
+      const deliveryCalc = computeDeliveryCharge(input.deliveryTier, subtotalINR);
+      const tierMeta = DELIVERY_TIERS.find((t) => t.id === input.deliveryTier) || DELIVERY_TIERS[1];
+      const finalAmountINR = Math.max(1, subtotalINR - discountAmount + deliveryCalc.chargeINR);
+
+      const id = `PHM-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+      const initialStatus: MedicineOrderStage = rxRequired ? 'pharmacy_reviewing' : 'order_received';
       const payload = {
         id,
         userId: user.uid,
-        customerName: (
-          input.customerName ||
-          profile.fullName ||
-          user.displayName ||
-          'Customer'
-        )
-          .trim()
-          .slice(0, 80),
+        customerName: cleanName,
         customerEmail: (user.email || '').slice(0, 120),
-        customerPhone: (
-          input.customerPhone ||
-          profile.phone ||
-          '+91 98450 00000'
-        ).slice(0, 24),
-        serviceId: input.service.id.slice(0, 64),
-        serviceName: input.service.name.slice(0, 80),
-        subServiceName: input.subServiceName.slice(0, 100),
-        applianceOrCleaningType: (input.applianceOrCleaningType || 'Standard').slice(
-          0,
-          100
-        ),
-        applianceBrand: (input.applianceBrand || '').trim().slice(0, 60),
-        problemDescription: (
-          input.problemDescription || 'Standard doorstep service request'
-        ).slice(0, 800),
-        photoUrls: input.photoUrls.slice(0, 4),
+        customerPhone: cleanPhone,
         addressLabel: (input.addressLabel || 'Home').slice(0, 40),
-        addressLine: input.addressLine.trim().slice(0, 240),
-        city: (input.city.trim() || 'Bengaluru').slice(0, 80),
-        district: (input.district.trim() || 'Bangalore Urban').slice(0, 80),
-        state: (input.state.trim() || 'Karnataka').slice(0, 80),
+        addressLine: cleanAddress,
+        city: (input.city || 'Kochi').trim().slice(0, 80),
+        district: (input.district || 'Ernakulam').trim().slice(0, 80),
+        state: (input.state || 'Kerala').trim().slice(0, 80),
+        pincode: cleanPin,
         landmark: (input.landmark || '').trim().slice(0, 120),
-        pincode: cleanPin.slice(0, 12),
-        preferredDate: input.preferredDate.slice(0, 20),
-        timeSlot: input.timeSlot.slice(0, 40),
-        minimumPrice: Number(input.minimumPrice),
-        additionalCharges: 0,
-        discountAmount: Number(input.discountAmount),
-        memberDiscountAmount: Number(input.memberDiscountAmount || 0),
-        promoCode: input.promoCode.trim().slice(0, 30),
-        estimatedTotal: Number(input.estimatedTotal),
-        estimateApproved: Boolean(input.estimateApproved),
-        ...(input.estimatorBreakdown ? { estimatorBreakdown: input.estimatorBreakdown } : {}),
-        status: 'received' as const,
-        assignedTechnicianId: '',
-        assignedTechnicianEmail: '',
-        technicianName: '',
-        technicianPhone: '',
-        technicianPhotoUrl: '',
-        technicianLat: null,
-        technicianLng: null,
-        locationSharingActive: false,
-        locationUpdatedAt: '',
-        customerLat: null,
-        customerLng: null,
+        items: orderItems,
+        pharmacyId: primaryPharmacy?.id || VERIFIED_PHARMACIES[0].id,
+        pharmacyName: primaryPharmacy?.name || VERIFIED_PHARMACIES[0].name,
+        pharmacyLicenseNo: primaryPharmacy?.drugLicenseNo || VERIFIED_PHARMACIES[0].drugLicenseNo,
+        prescriptionRequired: rxRequired,
+        prescriptionImageUrl: rxRequired ? cleanPrescriptionImg.slice(0, 360000) : '',
+        prescriptionDoctorNote: (input.prescriptionDoctorNote || '').trim().slice(0, 300),
+        ...(verifiedRxRecord ? { rxVerification: verifiedRxRecord } : {}),
+        pharmacistReviewStatus: (rxRequired ? 'pending_review' : 'not_required') as MedicineOrder['pharmacistReviewStatus'],
+        pharmacistName: '',
+        pharmacistLicenseNo: '',
+        pharmacistReviewNote: '',
+        deliveryTier: input.deliveryTier,
+        deliveryChargeINR: deliveryCalc.chargeINR,
+        mrpTotalINR,
+        subtotalINR,
+        discountAmount,
+        promoCode: discountAmount > 0 ? (cleanPromo || (isPlusActive ? 'PLUS' : '')) : '',
+        plusDeliveryWaived: deliveryCalc.waivedByPlus,
+        finalAmountINR,
+        estimatedDeliveryLabel: rxRequired
+          ? `${tierMeta.etaLabel} (after pharmacist Rx verification)`
+          : tierMeta.etaLabel,
+        status: initialStatus,
         paymentStatus: 'pending' as const,
-        paymentMethod: '',
+        paymentMethod: '' as const,
         transactionId: '',
         receiptNumber: '',
-        invoiceNumber,
-        partsReplaced: '',
-        warrantyInfo: '30-Day Workmanship Warranty',
-        warrantyCertificateId: '',
-        applianceId: (input.applianceId || '').slice(0, 64),
-        rating: 0,
-        reviewText: '',
+        refundStatus: 'none' as const,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
 
       try {
-        await setDoc(doc(db, 'bookings', id), payload);
+        await setDoc(doc(db, 'medicineOrders', id), payload);
+        setCart([]);
         playGlassSound(soundEnabled, 'success');
-        triggerHaptic([15, 35, 15]);
-        setExtraNotifications((prev) => [
-          {
-            id: `notif-${id}`,
-            title: `Booking Confirmed · ${id}`,
-            body: `${input.subServiceName} scheduled for ${input.preferredDate} (${input.timeSlot}).`,
-            timeLabel: 'Just now',
-            unread: true,
-            type: 'booking',
-          },
-          ...prev,
-        ]);
-        return {
-          ...payload,
-          paymentMethod: '',
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        };
+        triggerHaptic([14, 24, 14]);
+        pushNotification(
+          rxRequired ? `Rx Review Started (${id})` : `Order Confirmed (${id})`,
+          rxRequired
+            ? 'Licensed pharmacist is checking your uploaded prescription before packing.'
+            : `${orderItems.length} medicine(s) queued at ${payload.pharmacyName}. Complete payment to confirm dispatch.`,
+          'order'
+        );
+        showToast(`Order ${id} created!`);
+        return { ...payload, createdAt: new Date(), updatedAt: new Date() };
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `bookings/${id}`);
+        handleFirestoreError(err, OperationType.CREATE, `medicineOrders/${id}`);
       }
     },
     [
       user,
-      bookings,
-      profile.fullName,
-      profile.phone,
+      cartItemsDetailed,
+      offers,
+      membership.status,
+      membership.tier,
+      activeMembershipPlan.pharmacyDiscountPercent,
+      computeDeliveryCharge,
       soundEnabled,
-      checkPincodeAvailability,
+      pushNotification,
+      showToast,
     ]
   );
 
-  const cancelBooking = useCallback(
-    async (bookingId: string) => {
+  const cancelMedicineOrder = useCallback(
+    async (orderId: string) => {
+      if (!user || !user.emailVerified) return;
       try {
-        await updateDoc(doc(db, 'bookings', bookingId), {
+        await updateDoc(doc(db, 'medicineOrders', orderId), {
           status: 'cancelled',
-          locationSharingActive: false,
           updatedAt: serverTimestamp(),
         });
-        showToast(`Booking ${bookingId} cancelled.`);
+        playGlassSound(soundEnabled, 'tap');
+        showToast(`Order ${orderId} cancelled.`);
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `bookings/${bookingId}`);
-      }
-    },
-    [showToast]
-  );
-
-  const respondToExtraWorkQuote = useCallback(
-    async (booking: BookingRecord, decision: 'approved' | 'rejected') => {
-      if (!user || !booking.extraWorkQuote || booking.extraWorkQuote.status !== 'pending') return;
-      const quoteAmt = Math.max(0, Number(booking.extraWorkQuote.amount || 0));
-      const nextAdditional =
-        decision === 'approved' ? booking.additionalCharges + quoteAmt : booking.additionalCharges;
-      const nextTotal =
-        decision === 'approved' ? booking.estimatedTotal + quoteAmt : booking.estimatedTotal;
-
-      try {
-        await updateDoc(doc(db, 'bookings', booking.id), {
-          extraWorkQuote: {
-            ...booking.extraWorkQuote,
-            status: decision,
-            updatedAt: new Date().toISOString(),
-          },
-          additionalCharges: nextAdditional,
-          estimatedTotal: nextTotal,
-          updatedAt: serverTimestamp(),
-        });
-        playGlassSound(soundEnabled, decision === 'approved' ? 'success' : 'tap');
-        showToast(
-          decision === 'approved'
-            ? `Approved extra work (+₹${quoteAmt}). Updated total: ₹${nextTotal}`
-            : 'Extra work quote declined. Original estimate preserved.'
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `bookings/${booking.id}`);
+        handleFirestoreError(err, OperationType.UPDATE, `medicineOrders/${orderId}`);
       }
     },
     [user, soundEnabled, showToast]
   );
 
-  const updateCustomerBookingMeta = useCallback(
-    async (
-      bookingId: string,
-      patch: {
-        customerLat?: number | null;
-        customerLng?: number | null;
-        applianceId?: string;
-      }
-    ) => {
-      if (!user || !user.emailVerified) return;
-      try {
-        await updateDoc(doc(db, 'bookings', bookingId), {
-          ...patch,
-          updatedAt: serverTimestamp(),
-        });
-        showToast('Booking details updated.');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `bookings/${bookingId}`);
-      }
-    },
-    [user, showToast]
-  );
-
-  const runRazorpayCheckout = useCallback(
+  const runSimulatedPaymentCheckout = useCallback(
     async (params: {
       amountINR: number;
       receipt: string;
-      purpose: 'booking' | 'membership' | 'doctor_appointment';
+      purpose: 'medicine_order' | 'membership' | 'doctor_appointment';
       referenceId: string;
-      description: string;
       method: Exclude<PaymentMethodId, 'cash' | 'pay_at_hospital'>;
+      upiVpa?: string;
+      preferredBank?: string;
+      simulateOutcome?: 'successful' | 'failed';
+      signal?: AbortSignal;
     }): Promise<{ orderId: string; paymentId: string }> => {
       if (!user || !user.emailVerified) {
         setSignInOpen(true);
-        throw new Error('Sign in with Google to make verified payments.');
+        throw new Error('Sign in with Google to complete checkout.');
       }
 
-      const idToken = await user.getIdToken();
-      const orderResp = await fetch('/api/payments/create-order', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          amountINR: params.amountINR,
-          receipt: params.receipt,
-          purpose: params.purpose,
-          referenceId: params.referenceId,
-        }),
+      if (params.signal?.aborted) {
+        throw new DOMException('Payment cancelled by user.', 'AbortError');
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(), 750);
+        if (params.signal) {
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(new DOMException('Payment cancelled by user.', 'AbortError'));
+          };
+          params.signal.addEventListener('abort', onAbort, { once: true });
+        }
       });
 
-      const orderData = (await orderResp.json()) as {
-        configured?: boolean;
-        keyId?: string;
-        orderId?: string;
-        amount?: number;
-        currency?: string;
-        error?: string;
-      };
-
-      if (!orderResp.ok || !orderData.orderId || !orderData.keyId) {
+      const vpaLower = (params.upiVpa || '').trim().toLowerCase();
+      if (
+        params.simulateOutcome === 'failed' ||
+        vpaLower.startsWith('fail@') ||
+        vpaLower.startsWith('decline@')
+      ) {
         throw new Error(
-          orderData.error ||
-            'Online payment gateway is unavailable. Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Secrets or switch to Digi Fest Demo Mode for presentation.'
+          `Payment authorization declined via ${params.method.replace(/_/g, ' ').toUpperCase()}. No amount was charged.`
         );
       }
 
-      const scriptReady = await loadRazorpayCheckoutScript();
-      if (!scriptReady || !window.Razorpay) {
-        throw new Error('Unable to load Razorpay Checkout script.');
-      }
-
-      const methodPrefill =
-        params.method === 'debit_card' || params.method === 'credit_card'
-          ? 'card'
-          : params.method === 'net_banking'
-            ? 'netbanking'
-            : params.method === 'wallet'
-              ? 'wallet'
-              : 'upi';
-
-      const checkoutResult = await new Promise<{
-        razorpay_order_id: string;
-        razorpay_payment_id: string;
-        razorpay_signature: string;
-      }>((resolve, reject) => {
-        const rzp = new window.Razorpay!({
-          key: orderData.keyId!,
-          amount: orderData.amount!,
-          currency: orderData.currency || 'INR',
-          name: 'SERVEON',
-          description: params.description,
-          order_id: orderData.orderId!,
-          prefill: {
-            name: profile.fullName,
-            email: user.email || '',
-            contact: profile.phone,
-            method: methodPrefill,
-          },
-          theme: { color: '#0284c7' },
-          handler: (response) => resolve(response),
-          modal: {
-            ondismiss: () => reject(new Error('Payment window closed before completion.')),
-          },
-        });
-        rzp.on('payment.failed', (evt) => {
-          reject(
-            new Error(evt.error?.description || 'Payment authorization failed at gateway.')
-          );
-        });
-        rzp.open();
-      });
-
-      const verifyResp = await fetch('/api/payments/verify', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify(checkoutResult),
-      });
-
-      const verifyData = (await verifyResp.json()) as {
-        verified?: boolean;
-        orderId?: string;
-        paymentId?: string;
-        error?: string;
-      };
-
-      if (!verifyResp.ok || !verifyData.verified || !verifyData.paymentId) {
-        throw new Error(verifyData.error || 'Payment signature verification failed.');
-      }
-
+      const suffix = `${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 899)}`;
       return {
-        orderId: verifyData.orderId || checkoutResult.razorpay_order_id,
-        paymentId: verifyData.paymentId || checkoutResult.razorpay_payment_id,
+        orderId: `SIM_ORD_${suffix}`,
+        paymentId: `SIM_PAY_${suffix}`,
       };
     },
-    [user, profile.fullName, profile.phone]
+    [user]
   );
 
-  const simulateDemoPayment = useCallback(
-    async (input: SimulateDemoPaymentInput): Promise<PaymentTransaction> => {
-      await new Promise((resolve) => setTimeout(resolve, 650));
-      const suffix = `${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
-      const txId = `TXN-DEMO-${suffix}`;
-      const orderId = `order_DIGIFEST_${suffix}`;
-      const paymentId = input.outcome === 'successful' ? `pay_DIGIFEST_${suffix}` : '';
-      const receiptNumber =
-        input.purpose === 'membership'
-          ? `DEMO-PLUS-${suffix}`
-          : input.purpose === 'doctor_appointment'
-            ? `DEMO-DOC-${suffix}`
-            : `DEMO-SRV-${suffix}`;
-
-      const serviceCharge =
-        input.purpose === 'membership'
-          ? input.membershipPlan?.priceINR || 0
-          : input.purpose === 'doctor_appointment'
-            ? input.doctorAppointment?.originalFeeINR ||
-              input.doctorAppointment?.consultationFeeINR ||
-              0
-            : input.booking?.minimumPrice || 0;
-
-      const additionalCharges =
-        input.purpose === 'booking' ? input.booking?.additionalCharges || 0 : 0;
-
-      const discountAmount =
-        input.purpose === 'booking'
-          ? (input.booking?.discountAmount || 0) + (input.booking?.memberDiscountAmount || 0)
-          : input.purpose === 'doctor_appointment'
-            ? input.doctorAppointment?.memberDiscountINR || 0
-            : 0;
-
-      const finalAmount =
-        input.purpose === 'membership'
-          ? input.membershipPlan?.priceINR || 0
-          : input.purpose === 'doctor_appointment'
-            ? input.doctorAppointment?.consultationFeeINR || 0
-            : Math.max(0, input.booking?.estimatedTotal || 0);
-
-      const gateway =
-        input.method === 'cash'
-          ? 'cash_after_service'
-          : input.method === 'pay_at_hospital'
-            ? 'pay_at_hospital'
-            : 'razorpay';
-
-      const status =
-        input.outcome === 'failed'
-          ? 'failed'
-          : input.method === 'cash' || input.method === 'pay_at_hospital'
-            ? 'pending'
-            : 'successful';
-
-      const tx: PaymentTransaction = {
-        id: txId,
-        userId: user?.uid || 'demo-user',
-        bookingId:
-          input.purpose === 'doctor_appointment'
-            ? input.doctorAppointment?.id || ''
-            : input.purpose === 'booking'
-              ? input.booking?.id || ''
-              : '',
-        purpose: input.purpose,
-        membershipPlanId:
-          input.purpose === 'membership' ? input.membershipPlan?.id || '' : '',
-        method: input.method,
-        serviceCharge,
-        additionalCharges,
-        discountAmount,
-        finalAmount,
-        currency: 'INR',
-        status,
-        gateway,
-        gatewayOrderId: orderId,
-        gatewayPaymentId: paymentId,
-        receiptNumber,
-        customerName: profile.fullName || 'Digi Fest Guest',
-        customerEmail: user?.email || 'digifest-demo@serveon.in',
-        refundAmount: 0,
-        refundReason: '',
-        failureReason:
-          input.outcome === 'failed'
-            ? input.failureReason ||
-              'Simulated Digi Fest gateway decline (insufficient balance / bank timeout).'
-            : '',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-
-      setDemoPaymentTransactions((prev) => [tx, ...prev]);
-
-      // Only update in-memory demo bookings preview — never write fake paid status to Firestore!
-      if (input.purpose === 'booking' && input.booking?.isDemoPreview) {
-        setDemoBookingPaymentUpdates((prev) => ({
-          ...prev,
-          [input.booking!.id]: {
-            paymentStatus:
-              status === 'successful'
-                ? 'successful'
-                : status === 'failed'
-                  ? 'failed'
-                  : 'pending',
-            paymentMethod: input.method,
-            transactionId: txId,
-            receiptNumber,
-          },
-        }));
-      }
-
-      if (input.outcome === 'failed') {
-        showToast('Digi Fest Demo: Simulated payment failure recorded.');
-        throw new Error(tx.failureReason || 'Simulated payment failure.');
-      }
-
-      playGlassSound(soundEnabled, 'success');
-      triggerHaptic([12, 24, 12]);
-      showToast(`Digi Fest Demo: Receipt ${receiptNumber} ready (no real charge).`);
-      return tx;
-    },
-    [user?.uid, user?.email, profile.fullName, soundEnabled, showToast]
-  );
-
-  const initiateBookingPayment = useCallback(
+  const initiateMedicineOrderPayment = useCallback(
     async (
-      booking: BookingRecord,
-      method: PaymentMethodId
+      order: MedicineOrder,
+      method: PaymentMethodId,
+      options?: PaymentOptionsInput
     ): Promise<PaymentTransaction> => {
       if (!user || !user.emailVerified) {
         setSignInOpen(true);
-        throw new Error('Sign in with Google to complete booking payment.');
+        throw new Error('Sign in with Google to complete pharmacy payment.');
       }
 
-      if (method === 'cash' && !appConfig.cashAfterServiceEnabled) {
-        throw new Error('Cash After Service is currently disabled by administrator.');
+      if (method === 'cash' && !appConfig.cashOnDeliveryEnabled) {
+        throw new Error('Cash on Delivery is currently disabled by administrator.');
       }
 
       if (method === 'pay_at_hospital') {
-        throw new Error('Pay at Hospital Counter is only valid for in-person doctor visits.');
+        throw new Error('Pay at Hospital Counter is only valid for in-person doctor appointments.');
       }
 
-      const txId = `TX-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
-      const receiptNumber = `RCPT-${booking.id}-${Math.floor(100 + Math.random() * 900)}`;
-      const totalDiscount =
-        (booking.discountAmount || 0) + (booking.memberDiscountAmount || 0);
-      const finalAmount = Math.max(0, booking.estimatedTotal);
+      if (
+        order.paymentStatus === 'paid' ||
+        order.paymentStatus === 'successful' ||
+        paymentTransactions.some(
+          (t) =>
+            t.bookingId === order.id &&
+            t.purpose === 'medicine_order' &&
+            t.status === 'successful'
+        )
+      ) {
+        throw new Error('This medicine order has already been paid. Duplicate payment blocked.');
+      }
+
+      const lockKey = `medicine_order:${order.id}`;
+      if (inFlightPaymentRefs.current.has(lockKey)) {
+        throw new Error('Payment is already being processed for this order.');
+      }
+      inFlightPaymentRefs.current.add(lockKey);
+
+      const txId = `PHMPAY-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+      const receiptNumber = `RCPT-${order.id.slice(-8)}-${Math.floor(100 + Math.random() * 900)}`;
+      const extraCouponDiscount = Math.max(0, Math.round(options?.couponDiscountINR || 0));
+      const basePayable = Math.max(1, order.finalAmountINR);
+      const appliedExtraDiscount =
+        basePayable > 1 ? Math.min(extraCouponDiscount, basePayable - 1) : 0;
+      const totalDiscount = (order.discountAmount || 0) + appliedExtraDiscount;
+      const finalAmount = Math.max(1, basePayable - appliedExtraDiscount);
 
       if (method === 'cash') {
-        const cashTxPayload = {
+        const codTxPayload = {
           id: txId,
           userId: user.uid,
-          bookingId: booking.id,
-          purpose: 'booking' as const,
+          bookingId: order.id,
+          purpose: 'medicine_order' as const,
           membershipPlanId: '',
           method: 'cash' as const,
-          serviceCharge: booking.minimumPrice,
-          additionalCharges: booking.additionalCharges,
+          serviceCharge: order.subtotalINR,
+          additionalCharges: order.deliveryChargeINR,
           discountAmount: totalDiscount,
           finalAmount,
           currency: 'INR' as const,
           status: 'pending' as const,
-          gateway: 'cash_after_service' as const,
+          gateway: 'cash_on_delivery' as const,
           gatewayOrderId: '',
           gatewayPaymentId: '',
           receiptNumber,
-          customerName: (booking.customerName || profile.fullName).slice(0, 80),
+          customerName: (order.customerName || profile.fullName).slice(0, 80),
           customerEmail: (user.email || '').slice(0, 120),
           refundAmount: 0,
           refundReason: '',
@@ -2543,8 +2302,8 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
           updatedAt: serverTimestamp(),
         };
         try {
-          await setDoc(doc(db, 'paymentTransactions', txId), cashTxPayload);
-          await updateDoc(doc(db, 'bookings', booking.id), {
+          await setDoc(doc(db, 'paymentTransactions', txId), codTxPayload);
+          await updateDoc(doc(db, 'medicineOrders', order.id), {
             paymentStatus: 'pending',
             paymentMethod: 'cash',
             transactionId: txId,
@@ -2552,33 +2311,42 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
             updatedAt: serverTimestamp(),
           });
           playGlassSound(soundEnabled, 'success');
-          showToast('Cash After Service selected. Receipt & booking updated.');
-          return { ...cashTxPayload, createdAt: new Date(), updatedAt: new Date() };
+          pushNotification(
+            'Cash on Delivery Confirmed',
+            `Order ${order.id} confirmed for Cash on Delivery · ₹${finalAmount}.`,
+            'order'
+          );
+          showToast('Cash on Delivery confirmed! Pharmacy bill updated.');
+          return { ...codTxPayload, createdAt: new Date(), updatedAt: new Date() };
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `paymentTransactions/${txId}`);
+        } finally {
+          inFlightPaymentRefs.current.delete(lockKey);
         }
       }
 
-      // Online payment strictly verified via server Razorpay API
       try {
-        const verified = await runRazorpayCheckout({
+        const verified = await runSimulatedPaymentCheckout({
           amountINR: finalAmount,
           receipt: receiptNumber,
-          purpose: 'booking',
-          referenceId: booking.id,
-          description: `${booking.subServiceName} (${booking.id})`,
+          purpose: 'medicine_order',
+          referenceId: order.id,
           method,
+          upiVpa: options?.upiVpa,
+          preferredBank: options?.preferredBank,
+          simulateOutcome: options?.simulateOutcome,
+          signal: options?.signal,
         });
 
         const txPayload = {
           id: txId,
           userId: user.uid,
-          bookingId: booking.id,
-          purpose: 'booking' as const,
+          bookingId: order.id,
+          purpose: 'medicine_order' as const,
           membershipPlanId: '',
           method,
-          serviceCharge: booking.minimumPrice,
-          additionalCharges: booking.additionalCharges,
+          serviceCharge: order.subtotalINR,
+          additionalCharges: order.deliveryChargeINR,
           discountAmount: totalDiscount,
           finalAmount,
           currency: 'INR' as const,
@@ -2587,7 +2355,7 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
           gatewayOrderId: verified.orderId,
           gatewayPaymentId: verified.paymentId,
           receiptNumber,
-          customerName: (booking.customerName || profile.fullName).slice(0, 80),
+          customerName: (order.customerName || profile.fullName).slice(0, 80),
           customerEmail: (user.email || '').slice(0, 120),
           refundAmount: 0,
           refundReason: '',
@@ -2596,7 +2364,7 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         };
 
         await setDoc(doc(db, 'paymentTransactions', txId), txPayload);
-        await updateDoc(doc(db, 'bookings', booking.id), {
+        await updateDoc(doc(db, 'medicineOrders', order.id), {
           paymentStatus: 'successful',
           paymentMethod: method,
           transactionId: txId,
@@ -2606,60 +2374,73 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
 
         playGlassSound(soundEnabled, 'success');
         triggerHaptic([15, 30, 15]);
+        pushNotification(
+          'Pharmacy Payment Confirmed',
+          `₹${finalAmount} confirmed for order ${order.id}. Receipt ${receiptNumber}.`,
+          'order'
+        );
         showToast(`Payment successful! Receipt ${receiptNumber}`);
         return { ...txPayload, createdAt: new Date(), updatedAt: new Date() };
       } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw err;
+        }
         const message = err instanceof Error ? err.message : 'Payment did not complete.';
-        // Log gateway failure only when an order attempt failed (never mark unpaid booking as paid)
-        if (gatewayConfigured) {
-          try {
-            await setDoc(doc(db, 'paymentTransactions', txId), {
-              id: txId,
-              userId: user.uid,
-              bookingId: booking.id,
-              purpose: 'booking',
-              membershipPlanId: '',
-              method,
-              serviceCharge: booking.minimumPrice,
-              additionalCharges: booking.additionalCharges,
-              discountAmount: totalDiscount,
-              finalAmount,
-              currency: 'INR',
-              status: 'failed',
-              gateway: 'razorpay',
-              gatewayOrderId: '',
-              gatewayPaymentId: '',
-              receiptNumber,
-              customerName: (booking.customerName || profile.fullName).slice(0, 80),
-              customerEmail: (user.email || '').slice(0, 120),
-              refundAmount: 0,
-              refundReason: message.slice(0, 240),
-              failureReason: message.slice(0, 240),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          } catch {
-            // Ignore secondary failure logging error
-          }
+        pushNotification(
+          'Payment Failed — Action Needed',
+          `Payment for order ${order.id} did not complete: ${message}`,
+          'order'
+        );
+        try {
+          await setDoc(doc(db, 'paymentTransactions', txId), {
+            id: txId,
+            userId: user.uid,
+            bookingId: order.id,
+            purpose: 'medicine_order',
+            membershipPlanId: '',
+            method,
+            serviceCharge: order.subtotalINR,
+            additionalCharges: order.deliveryChargeINR,
+            discountAmount: totalDiscount,
+            finalAmount,
+            currency: 'INR',
+            status: 'failed',
+            gateway: 'razorpay',
+            gatewayOrderId: '',
+            gatewayPaymentId: '',
+            receiptNumber,
+            customerName: (order.customerName || profile.fullName).slice(0, 80),
+            customerEmail: (user.email || '').slice(0, 120),
+            refundAmount: 0,
+            refundReason: message.slice(0, 240),
+            failureReason: message.slice(0, 240),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Ignore secondary failure logging error
         }
         throw new Error(message);
+      } finally {
+        inFlightPaymentRefs.current.delete(lockKey);
       }
     },
     [
       user,
-      appConfig.cashAfterServiceEnabled,
+      appConfig.cashOnDeliveryEnabled,
       profile.fullName,
       soundEnabled,
       showToast,
-      runRazorpayCheckout,
-      gatewayConfigured,
+      pushNotification,
+      runSimulatedPaymentCheckout,
+      paymentTransactions,
     ]
   );
 
   const activateFreeMembership = useCallback(async () => {
     if (!user || !user.emailVerified) {
       setSignInOpen(true);
-      throw new Error('Please sign in with Google to activate SERVEON FREE.');
+      throw new Error('Please sign in with Google to activate MEDICARE PLUS Free.');
     }
     const todayIso = new Date().toISOString().slice(0, 10);
     try {
@@ -2678,7 +2459,7 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         updatedAt: serverTimestamp(),
       });
       playGlassSound(soundEnabled, 'success');
-      showToast('SERVEON FREE membership plan active.');
+      showToast('MEDICARE PLUS Free plan active.');
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `memberships/${user.uid}`);
     }
@@ -2687,29 +2468,43 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
   const upgradePaidMembership = useCallback(
     async (
       tier: Exclude<MembershipTier, 'free'>,
-      method: Exclude<PaymentMethodId, 'cash' | 'pay_at_hospital'>
+      method: Exclude<PaymentMethodId, 'cash' | 'pay_at_hospital'>,
+      options?: PaymentOptionsInput
     ): Promise<PaymentTransaction> => {
       if (!user || !user.emailVerified) {
         setSignInOpen(true);
-        throw new Error('Sign in with Google to upgrade to SERVEON PLUS.');
+        throw new Error('Sign in with Google to upgrade to MEDICARE PLUS.');
       }
 
       const plan = appConfig.membershipPlans.find((p) => p.id === tier && p.isActive);
       if (!plan) {
-        throw new Error('Selected SERVEON PLUS plan is not currently active.');
+        throw new Error('Selected MEDICARE PLUS plan is not currently active.');
       }
+
+      const lockKey = `membership:${user.uid}:${plan.id}`;
+      if (inFlightPaymentRefs.current.has(lockKey)) {
+        throw new Error('Membership payment is already in progress.');
+      }
+      inFlightPaymentRefs.current.add(lockKey);
 
       const txId = `MEM-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
       const receiptNumber = `PLUS-${tier.toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const extraCouponDiscount = Math.max(0, Math.round(options?.couponDiscountINR || 0));
+      const appliedDiscount =
+        plan.priceINR > 1 ? Math.min(extraCouponDiscount, plan.priceINR - 1) : 0;
+      const finalAmount = Math.max(1, plan.priceINR - appliedDiscount);
 
       try {
-        const verified = await runRazorpayCheckout({
-          amountINR: plan.priceINR,
+        const verified = await runSimulatedPaymentCheckout({
+          amountINR: finalAmount,
           receipt: receiptNumber,
           purpose: 'membership',
           referenceId: plan.id,
-          description: `${plan.name} (${plan.durationDays} days)`,
           method,
+          upiVpa: options?.upiVpa,
+          preferredBank: options?.preferredBank,
+          simulateOutcome: options?.simulateOutcome,
+          signal: options?.signal,
         });
 
         const txPayload = {
@@ -2721,8 +2516,8 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
           method,
           serviceCharge: plan.priceINR,
           additionalCharges: 0,
-          discountAmount: 0,
-          finalAmount: plan.priceINR,
+          discountAmount: appliedDiscount,
+          finalAmount,
           currency: 'INR' as const,
           status: 'successful' as const,
           gateway: 'razorpay' as const,
@@ -2757,158 +2552,61 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         });
         playGlassSound(soundEnabled, 'success');
         triggerHaptic([15, 35, 15]);
+        pushNotification(
+          'MEDICARE PLUS Activated',
+          `${plan.name} is active until ${validUntil}. Receipt ${receiptNumber} (₹${finalAmount}).`,
+          'offer'
+        );
         showToast(`${plan.name} activated until ${validUntil}!`);
         return { ...txPayload, createdAt: new Date(), updatedAt: new Date() };
       } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw err;
+        }
         const message = err instanceof Error ? err.message : 'Membership payment failed.';
-        if (gatewayConfigured) {
-          try {
-            await setDoc(doc(db, 'paymentTransactions', txId), {
-              id: txId,
-              userId: user.uid,
-              bookingId: '',
-              purpose: 'membership',
-              membershipPlanId: plan.id,
-              method,
-              serviceCharge: plan.priceINR,
-              additionalCharges: 0,
-              discountAmount: 0,
-              finalAmount: plan.priceINR,
-              currency: 'INR',
-              status: 'failed',
-              gateway: 'razorpay',
-              gatewayOrderId: '',
-              gatewayPaymentId: '',
-              receiptNumber,
-              customerName: (profile.fullName || user.displayName || 'Customer').slice(0, 80),
-              customerEmail: (user.email || '').slice(0, 120),
-              refundAmount: 0,
-              refundReason: message.slice(0, 240),
-              failureReason: message.slice(0, 240),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          } catch {
-            // Ignore secondary failure logging error
-          }
+        try {
+          await setDoc(doc(db, 'paymentTransactions', txId), {
+            id: txId,
+            userId: user.uid,
+            bookingId: '',
+            purpose: 'membership',
+            membershipPlanId: plan.id,
+            method,
+            serviceCharge: plan.priceINR,
+            additionalCharges: 0,
+            discountAmount: appliedDiscount,
+            finalAmount,
+            currency: 'INR',
+            status: 'failed',
+            gateway: 'razorpay',
+            gatewayOrderId: '',
+            gatewayPaymentId: '',
+            receiptNumber,
+            customerName: (profile.fullName || user.displayName || 'Customer').slice(0, 80),
+            customerEmail: (user.email || '').slice(0, 120),
+            refundAmount: 0,
+            refundReason: message.slice(0, 240),
+            failureReason: message.slice(0, 240),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Ignore secondary failure logging error
         }
         throw new Error(message);
+      } finally {
+        inFlightPaymentRefs.current.delete(lockKey);
       }
     },
     [
       user,
       appConfig.membershipPlans,
       profile.fullName,
-      runRazorpayCheckout,
-      gatewayConfigured,
+      runSimulatedPaymentCheckout,
       soundEnabled,
       showToast,
+      pushNotification,
     ]
-  );
-
-  const saveAppliance = useCallback(
-    async (input: SaveApplianceInput): Promise<ApplianceRecord> => {
-      if (!user || !user.emailVerified) {
-        setSignInOpen(true);
-        throw new Error('Sign in with Google to save appliances in SERVEON Home Care.');
-      }
-
-      const existing = input.id ? appliances.find((a) => a.id === input.id) : undefined;
-      const id = existing ? existing.id : `APP-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
-      const meta = APPLIANCE_CATEGORY_META[input.category];
-      const defaultInterval = appConfig.reminderIntervalsDays[input.category] || 180;
-      const computedNext =
-        input.nextServiceDate.trim() ||
-        addDaysIso(input.lastServiceDate || input.installationDate || input.purchaseDate, defaultInterval);
-
-      const baseFields = {
-        id,
-        userId: existing ? existing.userId : user.uid,
-        name: input.name.trim().slice(0, 80),
-        category: input.category,
-        brand: input.brand.trim().slice(0, 60),
-        modelNumber: input.modelNumber.trim().slice(0, 80),
-        serialNumber: (input.serialNumber || '').trim().slice(0, 80),
-        photoUrl: (input.photoUrl || '').slice(0, 260000),
-        purchaseDate: input.purchaseDate.slice(0, 20),
-        installationDate: input.installationDate.slice(0, 20),
-        lastServiceDate: input.lastServiceDate.slice(0, 20),
-        nextServiceDate: computedNext.slice(0, 20),
-        customReminderDate: input.customReminderDate.slice(0, 20),
-        warrantyExpiryDate: input.warrantyExpiryDate.slice(0, 20),
-        warrantyDocUrl: input.warrantyDocUrl.slice(0, 260000),
-        imageUrl: meta.imageUrl,
-        notes: input.notes.trim().slice(0, 400),
-        remindersEnabled: Boolean(input.remindersEnabled),
-      };
-
-      try {
-        if (existing) {
-          await updateDoc(doc(db, 'appliances', id), {
-            ...baseFields,
-            updatedAt: serverTimestamp(),
-          });
-          showToast(`Updated ${baseFields.name}`);
-        } else {
-          await setDoc(doc(db, 'appliances', id), {
-            ...baseFields,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          playGlassSound(soundEnabled, 'success');
-          showToast(`Added ${baseFields.name} to SERVEON Home Care`);
-        }
-        return { ...baseFields, createdAt: existing?.createdAt || new Date(), updatedAt: new Date() };
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `appliances/${id}`);
-      }
-    },
-    [user, appliances, appConfig.reminderIntervalsDays, soundEnabled, showToast]
-  );
-
-  const deleteAppliance = useCallback(
-    async (applianceId: string) => {
-      try {
-        await deleteDoc(doc(db, 'appliances', applianceId));
-        showToast('Appliance removed from Home Care.');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `appliances/${applianceId}`);
-      }
-    },
-    [showToast]
-  );
-
-  const submitBookingReview = useCallback(
-    async (booking: BookingRecord, rating: number, comment: string) => {
-      if (!user) return;
-      const cleanRating = Math.min(5, Math.max(1, Math.round(rating)));
-      const cleanComment = comment.trim().slice(0, 500) || 'Great service experience.';
-      const reviewId = `rev-${booking.id}`;
-
-      try {
-        await updateDoc(doc(db, 'bookings', booking.id), {
-          rating: cleanRating,
-          reviewText: cleanComment,
-          updatedAt: serverTimestamp(),
-        });
-        await setDoc(doc(db, 'reviews', reviewId), {
-          id: reviewId,
-          bookingId: booking.id,
-          userId: user.uid,
-          customerName: (profile.fullName || 'Verified Customer').slice(0, 80),
-          serviceId: booking.serviceId,
-          serviceName: booking.serviceName.slice(0, 80),
-          rating: cleanRating,
-          comment: cleanComment,
-          createdAt: serverTimestamp(),
-        });
-        playGlassSound(soundEnabled, 'success');
-        showToast('Thank you for rating your service!');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `reviews/${reviewId}`);
-      }
-    },
-    [user, profile.fullName, soundEnabled, showToast]
   );
 
   const submitSupportTicket = useCallback(
@@ -2937,309 +2635,222 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, profile.fullName, soundEnabled, showToast]
   );
 
-  const technicianUpdateJob = useCallback(
-    async (
-      bookingId: string,
-      patch: {
-        status?: BookingStatus;
-        technicianLat?: number | null;
-        technicianLng?: number | null;
-        locationSharingActive?: boolean;
-        locationUpdatedAt?: string;
-        partsReplaced?: string;
-        extraWorkQuote?: ExtraWorkQuote;
-      }
-    ) => {
-      if (!user || !user.emailVerified) return;
-      const sanitized = { ...patch };
-      if (patch.status === 'completed' || patch.status === 'cancelled') {
-        sanitized.locationSharingActive = false;
-      }
+  // Admin Pharmacy, Medicine, Rx Review, Order Stage, Ambulance & Refund controls
+  const adminSavePharmacy = useCallback(
+    async (pharmacy: Omit<VerifiedPharmacy, 'updatedAt'>) => {
+      if (!isAdmin) return;
       try {
-        await updateDoc(doc(db, 'bookings', bookingId), {
-          ...sanitized,
+        await setDoc(doc(db, 'pharmacies', pharmacy.id), {
+          ...pharmacy,
+          name: pharmacy.name.trim().slice(0, 140),
+          drugLicenseNo: pharmacy.drugLicenseNo.trim().slice(0, 64),
+          district: pharmacy.district.trim().slice(0, 80),
+          city: pharmacy.city.trim().slice(0, 80),
+          address: pharmacy.address.trim().slice(0, 240),
+          pincode: pharmacy.pincode.trim().slice(0, 10),
+          phone: pharmacy.phone.trim().slice(0, 32),
+          operatingHours: pharmacy.operatingHours.trim().slice(0, 80),
+          verifiedBySource: pharmacy.verifiedBySource.trim().slice(0, 160),
+          isVerified: Boolean(pharmacy.isVerified),
+          supportsCod: Boolean(pharmacy.supportsCod),
+          supportsExpressDelivery: Boolean(pharmacy.supportsExpressDelivery),
           updatedAt: serverTimestamp(),
         });
-        showToast(`Job ${bookingId} updated`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `bookings/${bookingId}`);
-      }
-    },
-    [user, showToast]
-  );
-
-  const technicianSetAvailability = useCallback(
-    async (techId: string, availabilityStatus: 'available' | 'on_job' | 'offline') => {
-      try {
-        await updateDoc(doc(db, 'technicians', techId), {
-          availabilityStatus,
-          updatedAt: serverTimestamp(),
-        });
-        showToast(`Technician status set to ${availabilityStatus.replace(/_/g, ' ')}`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `technicians/${techId}`);
-      }
-    },
-    [showToast]
-  );
-
-  const adminUpdateBooking = useCallback(
-    async (
-      bookingId: string,
-      patch: {
-        status?: BookingStatus;
-        assignedTechnicianId?: string;
-        assignedTechnicianEmail?: string;
-        technicianName?: string;
-        technicianPhone?: string;
-        technicianPhotoUrl?: string;
-        technicianLat?: number | null;
-        technicianLng?: number | null;
-        locationSharingActive?: boolean;
-        locationUpdatedAt?: string;
-        additionalCharges?: number;
-        estimatedTotal?: number;
-        paymentStatus?: BookingPaymentStatus;
-        partsReplaced?: string;
-        warrantyInfo?: string;
-        warrantyCertificateId?: string;
-        invoiceNumber?: string;
-      }
-    ) => {
-      const sanitizedPatch = { ...patch };
-      if (patch.status === 'completed' || patch.status === 'cancelled') {
-        sanitizedPatch.locationSharingActive = false;
-      }
-      try {
-        await updateDoc(doc(db, 'bookings', bookingId), {
-          ...sanitizedPatch,
-          updatedAt: serverTimestamp(),
-        });
-        showToast(`Updated booking ${bookingId}`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `bookings/${bookingId}`);
-      }
-    },
-    [showToast]
-  );
-
-  const adminSaveTechnician = useCallback(
-    async (input: SaveTechnicianInput): Promise<TechnicianProfile> => {
-      if (!isAdmin) throw new Error('Only administrators can manage verified technicians.');
-      const id = input.id || `TECH-${Date.now().toString().slice(-6)}`;
-      const payload = {
-        id,
-        email: input.email.trim().toLowerCase().slice(0, 120),
-        fullName: input.fullName.trim().slice(0, 80),
-        phone: input.phone.trim().slice(0, 24),
-        photoUrl: input.photoUrl.trim().slice(0, 260000),
-        specialisation: input.specialisation.trim().slice(0, 120),
-        serviceIds: input.serviceIds.slice(0, 20),
-        yearsExperience: Math.max(0, Math.min(60, Number(input.yearsExperience) || 0)),
-        verifiedByAdmin: Boolean(input.verifiedByAdmin),
-        qualifications: input.qualifications.trim().slice(0, 200),
-        rating: Math.max(0, Math.min(5, Number(input.rating) || 4.8)),
-        completedCount: Math.max(0, Math.round(Number(input.completedCount) || 0)),
-        serviceAreaPincodes: input.serviceAreaPincodes.slice(0, 100),
-        state: (input.state || '').trim().slice(0, 80),
-        district: (input.district || '').trim().slice(0, 80),
-        city: (input.city || '').trim().slice(0, 80),
-        pincode: (input.pincode || '').trim().slice(0, 12),
-        address: (input.address || '').trim().slice(0, 240),
-        lat: typeof input.lat === 'number' ? input.lat : null,
-        lng: typeof input.lng === 'number' ? input.lng : null,
-        baseChargeINR: Math.max(0, Math.round(Number(input.baseChargeINR) || 349)),
-        workingHours: (input.workingHours || '08:30 AM – 08:00 PM').trim().slice(0, 80),
-        availableSlots: (input.availableSlots || [
-          '09:00 AM – 11:00 AM',
-          '11:30 AM – 01:30 PM',
-          '02:00 PM – 04:00 PM',
-          '04:30 PM – 06:30 PM',
-        ]).slice(0, 10),
-        allowsMemberDiscount:
-          typeof input.allowsMemberDiscount === 'boolean' ? input.allowsMemberDiscount : true,
-        availabilityStatus: input.availabilityStatus,
-        updatedAt: serverTimestamp(),
-      };
-      try {
-        await setDoc(doc(db, 'technicians', id), payload);
         playGlassSound(soundEnabled, 'success');
-        showToast(`Saved technician ${payload.fullName}`);
-        return { ...payload, updatedAt: new Date() };
+        showToast(`Saved pharmacy: ${pharmacy.name}`);
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `technicians/${id}`);
+        handleFirestoreError(err, OperationType.WRITE, `pharmacies/${pharmacy.id}`);
       }
     },
     [isAdmin, soundEnabled, showToast]
   );
 
-  const registerServiceProvider = useCallback(
-    async (input: RegisterServiceProviderInput): Promise<TechnicianProfile> => {
-      if (!user || !user.emailVerified || !user.email) {
-        setSignInOpen(true);
-        throw new Error('Sign in with a verified Google account to register as a Service Provider.');
-      }
-      const cleanPin = input.pincode.replace(/\D/g, '').slice(0, 6);
-      if (!validateIndianPincode(cleanPin)) {
-        throw new Error('Please enter a valid 6-digit Indian PIN code.');
-      }
-      const id = `PROV-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
-      const payload = {
-        id,
-        email: user.email.toLowerCase().slice(0, 120),
-        fullName: input.fullName.trim().slice(0, 80),
-        phone: input.phone.trim().slice(0, 24),
-        photoUrl: (input.photoUrl || user.photoURL || '').trim().slice(0, 260000),
-        specialisation: input.specialisation.trim().slice(0, 120),
-        serviceIds: input.serviceIds.slice(0, 15),
-        yearsExperience: Math.max(0, Math.min(60, Number(input.yearsExperience) || 1)),
-        verifiedByAdmin: false,
-        qualifications: input.qualifications.trim().slice(0, 200),
-        rating: 5,
-        completedCount: 0,
-        serviceAreaPincodes: [cleanPin],
-        state: input.state.trim().slice(0, 80),
-        district: input.district.trim().slice(0, 80),
-        city: input.city.trim().slice(0, 80),
-        pincode: cleanPin,
-        address: input.address.trim().slice(0, 240),
-        baseChargeINR: Math.max(99, Math.round(Number(input.baseChargeINR) || 349)),
-        workingHours: input.workingHours.trim().slice(0, 80) || '09:00 AM – 07:00 PM',
-        availableSlots: (input.availableSlots || ['09:00 AM – 11:00 AM', '02:00 PM – 04:00 PM']).slice(0, 10),
-        allowsMemberDiscount: Boolean(input.allowsMemberDiscount),
-        addedByUid: user.uid,
-        availabilityStatus: 'available' as const,
-        updatedAt: serverTimestamp(),
-      };
-      try {
-        await setDoc(doc(db, 'technicians', id), payload);
-        playGlassSound(soundEnabled, 'success');
-        showToast('Provider application submitted! Pending SERVEON Admin verification.');
-        return { ...payload, updatedAt: new Date() };
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `technicians/${id}`);
-      }
-    },
-    [user, soundEnabled, showToast]
-  );
-
-  const adminToggleTechnicianVerified = useCallback(
-    async (tech: TechnicianProfile) => {
+  const adminDeletePharmacy = useCallback(
+    async (pharmacyId: string) => {
       if (!isAdmin) return;
       try {
-        await updateDoc(doc(db, 'technicians', tech.id), {
-          verifiedByAdmin: !tech.verifiedByAdmin,
+        await deleteDoc(doc(db, 'pharmacies', pharmacyId));
+        showToast('Pharmacy removed from Firestore.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `pharmacies/${pharmacyId}`);
+      }
+    },
+    [isAdmin, showToast]
+  );
+
+  const adminSaveMedicine = useCallback(
+    async (medicine: Omit<MedicineItem, 'updatedAt'>) => {
+      if (!isAdmin) return;
+      const mrp = Math.max(1, Number(medicine.mrp) || 1);
+      const sellingPrice = Math.max(1, Number(medicine.sellingPrice) || mrp);
+      if (sellingPrice > mrp) {
+        throw new Error('Legal MRP policy: selling price cannot exceed printed MRP.');
+      }
+      const stockQty = Math.max(0, Math.round(Number(medicine.stockQty) || 0));
+      const {
+        productType: _pt,
+        strength: _st,
+        usedFor: _uf,
+        warnings: _wn,
+        imageSource: _is,
+        ...coreMedicine
+      } = medicine;
+      try {
+        await setDoc(doc(db, 'medicines', medicine.id), {
+          ...coreMedicine,
+          category: normalizeMedicineCategory(medicine.category),
+          name: medicine.name.trim().slice(0, 140),
+          genericComposition: medicine.genericComposition.trim().slice(0, 200),
+          manufacturer: medicine.manufacturer.trim().slice(0, 120),
+          packSize: medicine.packSize.trim().slice(0, 60),
+          description: medicine.description.trim().slice(0, 500),
+          usageNote: medicine.usageNote.trim().slice(0, 400),
+          imageUrl: (medicine.imageUrl || '').slice(0, 260000),
+          ...buildSanitizedOptionalMedFields(medicine),
+          mrp,
+          sellingPrice,
+          stockQty,
+          inStock: Boolean(medicine.inStock && stockQty > 0),
+          prescriptionRequired: Boolean(medicine.prescriptionRequired),
+          isActive: Boolean(medicine.isActive),
           updatedAt: serverTimestamp(),
         });
+        playGlassSound(soundEnabled, 'success');
+        showToast(`Saved medicine: ${medicine.name}`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `medicines/${medicine.id}`);
+      }
+    },
+    [isAdmin, soundEnabled, showToast]
+  );
+
+  const adminDeleteMedicine = useCallback(
+    async (medicineId: string) => {
+      if (!isAdmin) return;
+      try {
+        await deleteDoc(doc(db, 'medicines', medicineId));
+        showToast('Medicine removed from catalog.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `medicines/${medicineId}`);
+      }
+    },
+    [isAdmin, showToast]
+  );
+
+  const adminReviewPrescription = useCallback(
+    async (
+      orderId: string,
+      decision: 'approved' | 'rejected',
+      pharmacistName: string,
+      pharmacistLicenseNo: string,
+      note: string
+    ) => {
+      if (!isAdmin) return;
+      const cleanName = pharmacistName.trim().slice(0, 80);
+      const cleanLic = pharmacistLicenseNo.trim().slice(0, 64);
+      if (decision === 'approved' && (!cleanName || !cleanLic)) {
+        throw new Error('Pharmacist full name and state Pharmacy Council license number are required to approve.');
+      }
+      const existingOrder = medicineOrders.find((o) => o.id === orderId);
+      try {
+        await updateDoc(doc(db, 'medicineOrders', orderId), {
+          pharmacistReviewStatus: decision,
+          pharmacistName: cleanName,
+          pharmacistLicenseNo: cleanLic,
+          pharmacistReviewNote: note.trim().slice(0, 300),
+          ...(existingOrder?.rxVerification
+            ? {
+                rxVerification: {
+                  ...existingOrder.rxVerification,
+                  pharmacistOrPrescriberCheckStatus: decision,
+                },
+              }
+            : {}),
+          status: decision === 'approved' ? 'approved_and_packed' : 'rejected',
+          updatedAt: serverTimestamp(),
+        });
+        playGlassSound(soundEnabled, decision === 'approved' ? 'success' : 'tap');
         showToast(
-          !tech.verifiedByAdmin
-            ? `${tech.fullName} marked as SERVEON Verified Technician`
-            : `${tech.fullName} verification paused`
+          decision === 'approved'
+            ? `Prescription approved by ${cleanName} (${cleanLic}). Order moved to Approved & Packed.`
+            : `Order ${orderId} rejected by pharmacist.`
         );
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `technicians/${tech.id}`);
+        handleFirestoreError(err, OperationType.UPDATE, `medicineOrders/${orderId}`);
       }
     },
-    [isAdmin, showToast]
+    [isAdmin, medicineOrders, soundEnabled, showToast]
   );
 
-  const adminDeleteTechnician = useCallback(
-    async (techId: string) => {
+  const adminUpdateMedicineOrderStage = useCallback(
+    async (orderId: string, nextStatus: MedicineOrderStage) => {
       if (!isAdmin) return;
-      try {
-        await deleteDoc(doc(db, 'technicians', techId));
-        showToast('Technician removed');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `technicians/${techId}`);
+      const target = medicineOrders.find((o) => o.id === orderId);
+      if (
+        target?.prescriptionRequired &&
+        ['approved_and_packed', 'out_for_delivery', 'delivered'].includes(nextStatus) &&
+        target.pharmacistReviewStatus !== 'approved'
+      ) {
+        throw new Error(
+          'Rx compliance lock: A licensed pharmacist must review and approve the prescription before packing or delivery.'
+        );
       }
-    },
-    [isAdmin, showToast]
-  );
-
-  const adminIssueWarrantyCertificate = useCallback(
-    async (input: IssueWarrantyInput): Promise<WarrantyCertificate> => {
-      if (!isAdmin || !user) throw new Error('Only SERVEON admins can issue warranty certificates.');
-      const id = `CERT-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
-      const certNum = `SRV-WR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const startDate = new Date().toISOString().slice(0, 10);
-      const expiryDate = addDaysIso(startDate, Math.max(7, Number(input.durationDays) || 90));
-
-      const payload = {
-        id,
-        certificateNumber: certNum,
-        bookingId: input.booking.id,
-        userId: input.booking.userId,
-        customerName: input.booking.customerName.slice(0, 80),
-        applianceDetails: input.applianceDetails.trim().slice(0, 160),
-        servicePerformed: input.servicePerformed.trim().slice(0, 160),
-        partsReplaced: input.partsReplaced.trim().slice(0, 500),
-        technicianName: (input.booking.technicianName || 'SERVEON Specialist').slice(0, 80),
-        startDate,
-        expiryDate,
-        terms: input.terms.trim().slice(0, 600),
-        issuedByEmail: (user.email || ADMIN_EMAIL).slice(0, 120),
-        createdAt: serverTimestamp(),
-      };
-
       try {
-        await setDoc(doc(db, 'warrantyCertificates', id), payload);
-        await updateDoc(doc(db, 'bookings', input.booking.id), {
-          warrantyCertificateId: id,
-          warrantyInfo: `${input.durationDays}-Day Digital Warranty (${certNum})`,
-          partsReplaced: input.partsReplaced.trim().slice(0, 500),
+        await updateDoc(doc(db, 'medicineOrders', orderId), {
+          status: nextStatus,
           updatedAt: serverTimestamp(),
         });
         playGlassSound(soundEnabled, 'success');
-        showToast(`Issued Digital Warranty ${certNum}`);
-        return { ...payload, createdAt: new Date() };
+        showToast(`Order ${orderId} updated to ${nextStatus.replace(/_/g, ' ')}.`);
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `warrantyCertificates/${id}`);
+        handleFirestoreError(err, OperationType.UPDATE, `medicineOrders/${orderId}`);
       }
     },
-    [isAdmin, user, soundEnabled, showToast]
+    [isAdmin, medicineOrders, soundEnabled, showToast]
+  );
+
+  const adminSaveAmbulanceService = useCallback(
+    async (service: Omit<AmbulanceService, 'updatedAt'>) => {
+      if (!isAdmin) return;
+      try {
+        await setDoc(doc(db, 'ambulanceServices', service.id), {
+          ...service,
+          name: service.name.trim().slice(0, 140),
+          district: service.district.trim().slice(0, 80),
+          city: service.city.trim().slice(0, 80),
+          address: service.address.trim().slice(0, 240),
+          phone: service.phone.trim().slice(0, 32),
+          alternatePhone: (service.alternatePhone || '').trim().slice(0, 32),
+          verificationSource: service.verificationSource.trim().slice(0, 160),
+          notes: (service.notes || '').trim().slice(0, 300),
+          updatedAt: serverTimestamp(),
+        });
+        playGlassSound(soundEnabled, 'success');
+        showToast(`Saved ambulance contact: ${service.name}`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `ambulanceServices/${service.id}`);
+      }
+    },
+    [isAdmin, soundEnabled, showToast]
+  );
+
+  const adminDeleteAmbulanceService = useCallback(
+    async (serviceId: string) => {
+      if (!isAdmin) return;
+      try {
+        await deleteDoc(doc(db, 'ambulanceServices', serviceId));
+        showToast('Ambulance service entry deleted.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `ambulanceServices/${serviceId}`);
+      }
+    },
+    [isAdmin, showToast]
   );
 
   const adminProcessRefund = useCallback(
     async (tx: PaymentTransaction, refundAmount: number, reason: string) => {
       if (!isAdmin || !user) return;
       const cleanAmount = Math.max(1, Math.min(tx.finalAmount, refundAmount));
-
-      if (tx.gateway === 'razorpay' && tx.gatewayPaymentId && !tx.id.startsWith('TXN-DEMO-')) {
-        const idToken = await user.getIdToken();
-        const resp = await fetch('/api/payments/refund', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            paymentId: tx.gatewayPaymentId,
-            amountINR: cleanAmount,
-          }),
-        });
-        const data = (await resp.json()) as { refunded?: boolean; error?: string };
-        if (!resp.ok || !data.refunded) {
-          throw new Error(data.error || 'Gateway refund request failed.');
-        }
-      }
-
-      if (tx.id.startsWith('TXN-DEMO-')) {
-        setDemoPaymentTransactions((prev) =>
-          prev.map((item) =>
-            item.id === tx.id
-              ? {
-                  ...item,
-                  status: 'refunded',
-                  refundAmount: cleanAmount,
-                  refundReason: (reason || 'Admin demo refund processed').trim().slice(0, 300),
-                  updatedAt: new Date(),
-                }
-              : item
-          )
-        );
-        showToast(`Demo refund of ₹${cleanAmount} processed for ${tx.id}`);
-        return;
-      }
 
       try {
         await updateDoc(doc(db, 'paymentTransactions', tx.id), {
@@ -3255,133 +2866,29 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
               refundStatus: 'refunded',
               updatedAt: serverTimestamp(),
             });
-          } else {
-            await updateDoc(doc(db, 'bookings', tx.bookingId), {
+          } else if (tx.purpose === 'medicine_order') {
+            await updateDoc(doc(db, 'medicineOrders', tx.bookingId), {
               paymentStatus: 'refunded',
+              refundStatus: 'refunded',
               updatedAt: serverTimestamp(),
             });
           }
         }
         playGlassSound(soundEnabled, 'success');
+        pushNotification(
+          'Refund Processed',
+          `₹${cleanAmount} refunded for transaction ${tx.receiptNumber || tx.id}.`,
+          'order'
+        );
         showToast(`Refund of ₹${cleanAmount} processed for ${tx.id}`);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `paymentTransactions/${tx.id}`);
       }
     },
-    [isAdmin, user, soundEnabled, showToast]
+    [isAdmin, user, soundEnabled, showToast, pushNotification]
   );
 
-  const adminSaveService = useCallback(
-    async (service: ServiceItem) => {
-      try {
-        await setDoc(doc(db, 'services', service.id), {
-          id: service.id,
-          name: service.name.slice(0, 80),
-          categoryGroup: service.categoryGroup,
-          tagline: service.tagline.slice(0, 140),
-          description: service.description.slice(0, 500),
-          imageUrl: service.imageUrl.slice(0, 300),
-          startingPrice: Number(service.startingPrice),
-          rating: Number(service.rating),
-          reviewCount: Number(service.reviewCount),
-          durationEstimate: service.durationEstimate.slice(0, 40),
-          isActive: service.isActive,
-          subServices: service.subServices,
-          updatedAt: serverTimestamp(),
-        });
-        showToast(`Saved ${service.name}`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `services/${service.id}`);
-      }
-    },
-    [showToast]
-  );
-
-  const adminDeleteService = useCallback(
-    async (serviceId: string) => {
-      try {
-        await deleteDoc(doc(db, 'services', serviceId));
-        showToast('Service removed');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `services/${serviceId}`);
-      }
-    },
-    [showToast]
-  );
-
-  const adminSaveServiceArea = useCallback(
-    async (area: Omit<ServiceArea, 'updatedAt'>) => {
-      const cleanPin = area.pincode.replace(/\D/g, '').slice(0, 6);
-      if (!validateIndianPincode(cleanPin)) {
-        throw new Error('PIN code must be a valid 6-digit Indian PIN code.');
-      }
-      try {
-        await setDoc(doc(db, 'serviceAreas', cleanPin), {
-          pincode: cleanPin,
-          state: area.state.trim().slice(0, 80),
-          stateCode: area.stateCode.trim().slice(0, 10),
-          district: area.district.trim().slice(0, 80),
-          city: area.city.trim().slice(0, 80),
-          locality: area.locality.trim().slice(0, 100),
-          supportedServiceIds: area.supportedServiceIds.slice(0, 30),
-          isActive: Boolean(area.isActive),
-          technicianStatus: area.technicianStatus,
-          technicianCount: Math.max(
-            0,
-            Math.min(500, Math.round(Number(area.technicianCount) || 0))
-          ),
-          updatedAt: serverTimestamp(),
-        });
-        try {
-          localStorage.setItem(AREAS_SEEDED_KEY, 'true');
-        } catch {
-          // Ignore storage error
-        }
-        playGlassSound(soundEnabled, 'success');
-        showToast(`Saved service area ${cleanPin}`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `serviceAreas/${cleanPin}`);
-      }
-    },
-    [soundEnabled, showToast]
-  );
-
-  const adminDeleteServiceArea = useCallback(
-    async (pincode: string) => {
-      try {
-        await deleteDoc(doc(db, 'serviceAreas', pincode));
-        showToast(`Removed PIN ${pincode} from service areas`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `serviceAreas/${pincode}`);
-      }
-    },
-    [showToast]
-  );
-
-  const adminUpdateAreaRequestStatus = useCallback(
-    async (requestId: string, status: AreaRequestStatus) => {
-      try {
-        await updateDoc(doc(db, 'areaRequests', requestId), { status });
-        showToast(`Updated request ${requestId} to ${status}`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `areaRequests/${requestId}`);
-      }
-    },
-    [showToast]
-  );
-
-  const adminDeleteAreaRequest = useCallback(
-    async (requestId: string) => {
-      try {
-        await deleteDoc(doc(db, 'areaRequests', requestId));
-        showToast('Removed area request');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `areaRequests/${requestId}`);
-      }
-    },
-    [showToast]
-  );
-
+  // Doctor Appointments & Kerala Hospital Directory
   const createDoctorAppointment = useCallback(
     async (input: CreateDoctorAppointmentInput): Promise<DoctorAppointment> => {
       if (!user || !user.emailVerified) {
@@ -3463,7 +2970,17 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         await setDoc(doc(db, 'doctorAppointments', id), payload);
         playGlassSound(soundEnabled, 'success');
         triggerHaptic([14, 24, 14]);
-        showToast(`Appointment confirmed with ${verifiedDoc.fullName} (${id})`);
+        pushNotification(
+          `Appointment Saved (${id})`,
+          `${verifiedDoc.fullName} · ${payload.appointmentDate} at ${payload.appointmentTime} (${hospital.name}).`,
+          'booking'
+        );
+        triggerBrowserNotification(
+          `Appointment Saved: ${verifiedDoc.fullName}`,
+          `${payload.appointmentDate} at ${payload.appointmentTime} · ${hospital.name}`,
+          `apt-${id}`
+        );
+        showToast(`Appointment saved with ${verifiedDoc.fullName} (${id})`);
         return { ...payload, createdAt: new Date(), updatedAt: new Date() };
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `doctorAppointments/${id}`);
@@ -3476,31 +2993,80 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       membership.tier,
       activeMembershipPlan.priorityDoctorAccess,
       soundEnabled,
+      pushNotification,
       showToast,
     ]
+  );
+
+  const rescheduleDoctorAppointment = useCallback(
+    async (appointmentId: string, appointmentDate: string, appointmentTime: string) => {
+      if (!user || !user.emailVerified) return;
+      const cleanDate = appointmentDate.trim().slice(0, 20);
+      const cleanTime = appointmentTime.trim().slice(0, 40);
+      if (cleanDate.length < 8 || cleanTime.length < 4) {
+        throw new Error('Select a valid date and time slot to reschedule.');
+      }
+      const target = doctorAppointments.find((a) => a.id === appointmentId);
+      try {
+        await updateDoc(doc(db, 'doctorAppointments', appointmentId), {
+          appointmentDate: cleanDate,
+          appointmentTime: cleanTime,
+          updatedAt: serverTimestamp(),
+        });
+        playGlassSound(soundEnabled, 'success');
+        const docLabel = target ? target.doctorName : appointmentId;
+        pushNotification(
+          'Appointment Rescheduled',
+          `${docLabel} moved to ${cleanDate} at ${cleanTime}.`,
+          'booking'
+        );
+        triggerBrowserNotification(
+          `Rescheduled: ${docLabel}`,
+          `New slot: ${cleanDate} at ${cleanTime}`,
+          `apt-resched-${appointmentId}`
+        );
+        showToast(`Rescheduled to ${cleanDate} at ${cleanTime}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `doctorAppointments/${appointmentId}`);
+      }
+    },
+    [user, doctorAppointments, soundEnabled, pushNotification, showToast]
   );
 
   const cancelDoctorAppointment = useCallback(
     async (appointmentId: string) => {
       if (!user || !user.emailVerified) return;
+      const target = doctorAppointments.find((a) => a.id === appointmentId);
       try {
         await updateDoc(doc(db, 'doctorAppointments', appointmentId), {
           status: 'cancelled',
           updatedAt: serverTimestamp(),
         });
         playGlassSound(soundEnabled, 'tap');
+        const docLabel = target ? target.doctorName : appointmentId;
+        pushNotification(
+          'Appointment Cancelled',
+          `Your visit with ${docLabel} (${appointmentId}) was cancelled.`,
+          'booking'
+        );
+        triggerBrowserNotification(
+          `Cancelled: ${docLabel}`,
+          `Appointment ${appointmentId} has been cancelled.`,
+          `apt-cancel-${appointmentId}`
+        );
         showToast('Doctor appointment cancelled.');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `doctorAppointments/${appointmentId}`);
       }
     },
-    [user, soundEnabled, showToast]
+    [user, doctorAppointments, soundEnabled, pushNotification, showToast]
   );
 
   const initiateDoctorAppointmentPayment = useCallback(
     async (
       appointment: DoctorAppointment,
-      method: PaymentMethodId
+      method: PaymentMethodId,
+      options?: PaymentOptionsInput
     ): Promise<PaymentTransaction> => {
       if (!user || !user.emailVerified) {
         setSignInOpen(true);
@@ -3520,14 +3086,35 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         );
       }
 
+      if (
+        appointment.paymentStatus === 'paid' ||
+        appointment.paymentStatus === 'successful' ||
+        paymentTransactions.some(
+          (t) =>
+            t.bookingId === appointment.id &&
+            t.purpose === 'doctor_appointment' &&
+            t.status === 'successful'
+        )
+      ) {
+        throw new Error('Consultation fee has already been paid. Duplicate payment blocked.');
+      }
+
+      const lockKey = `doctor:${appointment.id}`;
+      if (inFlightPaymentRefs.current.has(lockKey)) {
+        throw new Error('Payment is already being processed for this appointment.');
+      }
+      inFlightPaymentRefs.current.add(lockKey);
+
       const txId = `DOCPAY-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
       const receiptNumber = `RCPT-DOC-${appointment.id.slice(-8)}-${Math.floor(100 + Math.random() * 900)}`;
-      const originalFee = Math.max(
-        0,
-        appointment.originalFeeINR || appointment.consultationFeeINR
-      );
-      const memberDiscount = Math.max(0, appointment.memberDiscountINR || 0);
-      const finalAmount = Math.max(0, appointment.consultationFeeINR);
+      const originalFee = Math.max(0, appointment.originalFeeINR || appointment.consultationFeeINR);
+      const extraCouponDiscount = Math.max(0, Math.round(options?.couponDiscountINR || 0));
+      const basePayable = Math.max(0, appointment.consultationFeeINR);
+      const appliedExtraDiscount =
+        basePayable > 1 ? Math.min(extraCouponDiscount, basePayable - 1) : 0;
+      const memberDiscount =
+        Math.max(0, appointment.memberDiscountINR || 0) + appliedExtraDiscount;
+      const finalAmount = Math.max(0, basePayable - appliedExtraDiscount);
 
       if (method === 'pay_at_hospital') {
         const hospitalTxPayload = {
@@ -3564,21 +3151,31 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
             updatedAt: serverTimestamp(),
           });
           playGlassSound(soundEnabled, 'success');
+          pushNotification(
+            'Hospital Counter Slip Ready',
+            `Appointment with ${appointment.doctorName} confirmed for Pay at Hospital (₹${finalAmount}).`,
+            'order'
+          );
           showToast('Pay at Hospital Counter selected. Receipt slip generated.');
           return { ...hospitalTxPayload, createdAt: new Date(), updatedAt: new Date() };
         } catch (err) {
           handleFirestoreError(err, OperationType.WRITE, `paymentTransactions/${txId}`);
+        } finally {
+          inFlightPaymentRefs.current.delete(lockKey);
         }
       }
 
       try {
-        const verified = await runRazorpayCheckout({
-          amountINR: finalAmount,
+        const verified = await runSimulatedPaymentCheckout({
+          amountINR: Math.max(1, finalAmount),
           receipt: receiptNumber,
           purpose: 'doctor_appointment',
           referenceId: appointment.id,
-          description: `${appointment.doctorName} · ${appointment.hospitalName}`,
           method,
+          upiVpa: options?.upiVpa,
+          preferredBank: options?.preferredBank,
+          simulateOutcome: options?.simulateOutcome,
+          signal: options?.signal,
         });
 
         const txPayload = {
@@ -3617,43 +3214,51 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
 
         playGlassSound(soundEnabled, 'success');
         triggerHaptic([14, 28, 14]);
+        pushNotification(
+          'Consultation Fee Paid',
+          `₹${finalAmount} confirmed for ${appointment.doctorName} (${appointment.hospitalName}). Receipt ${receiptNumber}.`,
+          'order'
+        );
         showToast(`Consultation fee paid! Receipt ${receiptNumber}`);
         return { ...txPayload, createdAt: new Date(), updatedAt: new Date() };
       } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw err;
+        }
         const message =
           err instanceof Error ? err.message : 'Consultation payment did not complete.';
-        if (gatewayConfigured) {
-          try {
-            await setDoc(doc(db, 'paymentTransactions', txId), {
-              id: txId,
-              userId: user.uid,
-              bookingId: appointment.id,
-              purpose: 'doctor_appointment',
-              membershipPlanId: '',
-              method,
-              serviceCharge: originalFee,
-              additionalCharges: 0,
-              discountAmount: memberDiscount,
-              finalAmount,
-              currency: 'INR',
-              status: 'failed',
-              gateway: 'razorpay',
-              gatewayOrderId: '',
-              gatewayPaymentId: '',
-              receiptNumber,
-              customerName: (appointment.patientName || profile.fullName).slice(0, 80),
-              customerEmail: (user.email || '').slice(0, 120),
-              refundAmount: 0,
-              refundReason: message.slice(0, 240),
-              failureReason: message.slice(0, 240),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          } catch {
-            // Ignore secondary log failure
-          }
+        try {
+          await setDoc(doc(db, 'paymentTransactions', txId), {
+            id: txId,
+            userId: user.uid,
+            bookingId: appointment.id,
+            purpose: 'doctor_appointment',
+            membershipPlanId: '',
+            method,
+            serviceCharge: originalFee,
+            additionalCharges: 0,
+            discountAmount: memberDiscount,
+            finalAmount,
+            currency: 'INR',
+            status: 'failed',
+            gateway: 'razorpay',
+            gatewayOrderId: '',
+            gatewayPaymentId: '',
+            receiptNumber,
+            customerName: (appointment.patientName || profile.fullName).slice(0, 80),
+            customerEmail: (user.email || '').slice(0, 120),
+            refundAmount: 0,
+            refundReason: message.slice(0, 240),
+            failureReason: message.slice(0, 240),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Ignore secondary log failure
         }
         throw new Error(message);
+      } finally {
+        inFlightPaymentRefs.current.delete(lockKey);
       }
     },
     [
@@ -3661,26 +3266,39 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       profile.fullName,
       soundEnabled,
       showToast,
-      runRazorpayCheckout,
-      gatewayConfigured,
+      pushNotification,
+      runSimulatedPaymentCheckout,
+      paymentTransactions,
     ]
   );
 
   const allKeralaHospitals = useMemo<KeralaHospital[]>(() => {
+    const withCategories = (h: KeralaHospital): KeralaHospital => {
+      if (h.categories && h.categories.length > 0 && h.primaryCategory) {
+        return h;
+      }
+      const derived = deriveHospitalCategories(h);
+      return {
+        ...h,
+        primaryCategory: h.primaryCategory || derived.primaryCategory,
+        categories: h.categories?.length ? h.categories : derived.categories,
+      };
+    };
+
     if (firestoreHospitals.length === 0) return KERALA_HOSPITALS;
     const firestoreById = new Map<string, KeralaHospital>();
     for (const h of firestoreHospitals) {
-      firestoreById.set(h.id, { ...h, isDatasetRecord: false });
+      firestoreById.set(h.id, withCategories({ ...h, isDatasetRecord: false }));
     }
     const baseMerged = KERALA_HOSPITALS.map((h) => {
       const override = firestoreById.get(h.id);
       if (!override) return h;
       firestoreById.delete(h.id);
-      return {
+      return withCategories({
         ...h,
         ...override,
         isDatasetRecord: h.isDatasetRecord,
-      };
+      });
     });
     const customAdditions = Array.from(firestoreById.values());
     return [...customAdditions, ...baseMerged];
@@ -3718,6 +3336,27 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       const cleanWebsite = (input.websiteUrl || '').trim().slice(0, 240);
       const cleanEmail = (input.email || '').trim().slice(0, 120);
       const cleanAddedByName = (user.displayName || '').trim().slice(0, 80);
+      const cleanVerificationSource =
+        canSelfVerify && detailsVerified
+          ? (input.verificationSource || 'Verified Admin Official Record Check').trim().slice(0, 160)
+          : '';
+      const cleanVerificationDate =
+        canSelfVerify && detailsVerified
+          ? (input.verificationDate || new Date().toISOString().slice(0, 10)).trim().slice(0, 32)
+          : '';
+      const cleanRegNo =
+        canSelfVerify && detailsVerified
+          ? (input.registrationNumber || '').trim().slice(0, 64)
+          : '';
+
+      const derived = deriveHospitalCategories({
+        name,
+        accreditation: input.accreditation,
+        ownershipType: input.ownershipType,
+        departments: safeDepartments,
+        primaryCategory: input.primaryCategory,
+        categories: input.categories,
+      });
 
       const payload: Record<string, unknown> = {
         id,
@@ -3731,17 +3370,22 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
         googleMapsUrl: mapsUrl,
         departments: safeDepartments,
         ownershipType: input.ownershipType,
+        primaryCategory: derived.primaryCategory,
+        categories: derived.categories.slice(0, 12),
         photoVerified,
         accreditation: (
           input.accreditation.trim() ||
-          (detailsVerified ? 'Verified Hospital Entry' : 'Pending Verification')
+          (detailsVerified ? 'Verified Hospital Entry' : 'Not Yet Verified')
         ).slice(0, 160),
         visitingHours: (input.visitingHours.trim() || 'OPD timings not verified').slice(0, 120),
         detailsVerified,
+        verificationSource: cleanVerificationSource,
+        verificationDate: cleanVerificationDate,
+        registrationNumber: cleanRegNo,
         sourceDataset: (
           canSelfVerify
             ? 'Verified Admin Directory Addition'
-            : 'Community Submission (Pending Verification)'
+            : 'Community Submission (Not Yet Verified)'
         ).slice(0, 100),
         addedByUid: user.uid,
         createdAt: serverTimestamp(),
@@ -3757,11 +3401,10 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         await setDoc(doc(db, 'keralaHospitals', id), payload);
         playGlassSound(soundEnabled, 'success');
-        triggerHaptic([14, 24, 14]);
         showToast(
           detailsVerified
             ? `Added verified hospital: ${name}`
-            : `Submitted ${name} (marked Pending Verification)`
+            : `Submitted ${name} (marked Not Yet Verified)`
         );
         return {
           id,
@@ -3777,12 +3420,17 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
           googleMapsUrl: mapsUrl,
           departments: safeDepartments,
           ownershipType: input.ownershipType,
+          primaryCategory: derived.primaryCategory,
+          categories: derived.categories,
           imageUrl: cleanImageUrl || undefined,
           photoVerified,
           photoSource: cleanPhotoSource || undefined,
           accreditation: payload.accreditation as string,
           visitingHours: payload.visitingHours as string,
           detailsVerified,
+          verificationSource: cleanVerificationSource || undefined,
+          verificationDate: cleanVerificationDate || undefined,
+          registrationNumber: cleanRegNo || undefined,
           sourceDataset: payload.sourceDataset as string,
           addedByUid: user.uid,
           addedByName: cleanAddedByName || undefined,
@@ -3804,22 +3452,44 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
       const cleanImageUrl = (input.imageUrl || '').trim().slice(0, 320);
       const cleanPhotoSource = (input.photoSource || '').trim().slice(0, 120);
       const photoVerified = Boolean(input.photoVerified && cleanImageUrl);
-      const cleanWebsite = input.websiteUrl !== undefined ? input.websiteUrl.trim().slice(0, 240) : undefined;
+      const cleanWebsite =
+        input.websiteUrl !== undefined ? input.websiteUrl.trim().slice(0, 240) : undefined;
       const cleanPhone = input.phone !== undefined ? input.phone.trim().slice(0, 40) : undefined;
+      const cleanVerificationSource = input.detailsVerified
+        ? (input.verificationSource?.trim() || 'Kerala Clinical Establishment / DHS Official Register').slice(0, 160)
+        : '';
+      const cleanVerificationDate = input.detailsVerified
+        ? (input.verificationDate?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 32)
+        : '';
+      const cleanRegistrationNo =
+        input.registrationNumber !== undefined
+          ? input.registrationNumber.trim().slice(0, 64)
+          : undefined;
 
       try {
         const snap = await getDoc(docRef);
         if (snap.exists()) {
+          const existingData = snap.data() as KeralaHospital;
+          const derived = deriveHospitalCategories({
+            ...existingData,
+            ownershipType: input.ownershipType || existingData.ownershipType,
+            primaryCategory: input.primaryCategory || existingData.primaryCategory,
+          });
           const patch: Record<string, unknown> = {
             detailsVerified: input.detailsVerified,
+            verificationSource: cleanVerificationSource,
+            verificationDate: cleanVerificationDate,
             photoVerified,
             imageUrl: cleanImageUrl,
             photoSource: cleanPhotoSource,
+            primaryCategory: derived.primaryCategory,
+            categories: derived.categories.slice(0, 12),
             updatedAt: serverTimestamp(),
           };
           if (input.ownershipType) patch.ownershipType = input.ownershipType;
           if (cleanPhone !== undefined) patch.phone = cleanPhone;
           if (cleanWebsite !== undefined) patch.websiteUrl = cleanWebsite;
+          if (cleanRegistrationNo !== undefined) patch.registrationNumber = cleanRegistrationNo;
           await updateDoc(docRef, patch);
         } else {
           const base = getHospitalById(input.hospitalId);
@@ -3834,6 +3504,11 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
               `${base.name}, ${base.district}, Kerala`
             )}`
           ).slice(0, 320);
+          const derived = deriveHospitalCategories({
+            ...base,
+            ownershipType: input.ownershipType || base.ownershipType || 'Not Verified',
+            primaryCategory: input.primaryCategory || base.primaryCategory,
+          });
           const payload: Record<string, unknown> = {
             id: base.id,
             name: base.name.slice(0, 140),
@@ -3846,10 +3521,15 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
             googleMapsUrl: safeMaps,
             departments: (base.departments || []).slice(0, 15),
             ownershipType: input.ownershipType || base.ownershipType || 'Not Verified',
+            primaryCategory: derived.primaryCategory,
+            categories: derived.categories.slice(0, 12),
             photoVerified,
             accreditation: (base.accreditation || 'Dataset Entry').slice(0, 160),
             visitingHours: (base.visitingHours || 'Contact hospital for OPD hours').slice(0, 120),
             detailsVerified: input.detailsVerified,
+            verificationSource: cleanVerificationSource,
+            verificationDate: cleanVerificationDate,
+            registrationNumber: (cleanRegistrationNo ?? base.registrationNumber ?? '').slice(0, 64),
             sourceDataset: (base.sourceDataset || 'Admin Verified Dataset Entry').slice(0, 100),
             addedByUid: user.uid,
             createdAt: serverTimestamp(),
@@ -3865,7 +3545,11 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
           await setDoc(docRef, payload);
         }
         playGlassSound(soundEnabled, 'success');
-        showToast('Hospital verification & photograph status updated.');
+        showToast(
+          input.detailsVerified
+            ? 'Hospital marked VERIFIED with official source & date.'
+            : 'Hospital status updated to Not Yet Verified.'
+        );
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `keralaHospitals/${input.hospitalId}`);
       }
@@ -3887,82 +3571,27 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, soundEnabled, showToast]
   );
 
-  const myTechnicianProfile = useMemo(() => {
-    if (demoMode && demoRole === 'technician') {
-      return DIGIFEST_DEMO_TECHNICIANS[0];
-    }
-    if (!user?.email) return null;
-    return (
-      technicians.find(
-        (t) => t.email.toLowerCase() === user.email!.toLowerCase()
-      ) || null
-    );
-  }, [demoMode, demoRole, user, technicians]);
-
-  const effectiveBookings = useMemo(
-    () =>
-      demoMode
-        ? DIGIFEST_DEMO_BOOKINGS.map((b) => ({
-            ...b,
-            ...(demoBookingPaymentUpdates[b.id] || {}),
-          }))
-        : bookings,
-    [demoMode, bookings, demoBookingPaymentUpdates]
-  );
-
-  const mergedPaymentTransactions = useMemo(
-    () => [...demoPaymentTransactions, ...paymentTransactions],
-    [demoPaymentTransactions, paymentTransactions]
-  );
-
-  const effectiveAppliances = useMemo(
-    () => (demoMode ? DIGIFEST_DEMO_APPLIANCES : appliances),
-    [demoMode, appliances]
-  );
-
-  const effectiveWarranties = useMemo(
-    () => (demoMode ? DIGIFEST_DEMO_WARRANTIES : warrantyCertificates),
-    [demoMode, warrantyCertificates]
-  );
-
-  const effectiveTechnicians = useMemo(
-    () => (demoMode ? DIGIFEST_DEMO_TECHNICIANS : technicians),
-    [demoMode, technicians]
-  );
-
-  const effectiveTechAssignedBookings = useMemo(
-    () =>
-      demoMode
-        ? DIGIFEST_DEMO_BOOKINGS
-        : technicianAssignedBookings,
-    [demoMode, technicianAssignedBookings]
-  );
-
   const downloadJsonBackup = useCallback(() => {
-    const filename = `SERVEON-BACKUP-${new Date().toISOString().slice(0, 10)}.json`;
-    exportServeonBackup(filename, {
+    exportServeonBackup(`medicare-plus-backup-${new Date().toISOString().slice(0, 10)}.json`, {
       exportedAt: new Date().toISOString(),
-      account: {
-        uid: profile.uid,
-        fullName: profile.fullName,
-        email: profile.email,
-        phone: profile.phone,
-        savedAddresses: profile.savedAddresses,
-      },
-      bookings: effectiveBookings,
-      appliances: effectiveAppliances,
-      warrantyCertificates: effectiveWarranties,
-      membership,
+      pharmaciesCount: pharmacies.length,
+      medicinesCount: medicines.length,
+      medicineOrdersCount: medicineOrders.length,
+      doctorAppointmentsCount: doctorAppointments.length,
+      ambulanceServicesCount: ambulanceServices.length,
+      transactionsCount: paymentTransactions.length,
+      medicineOrders,
+      doctorAppointments,
+      paymentTransactions,
     });
-    playGlassSound(soundEnabled, 'success');
-    showToast(`Downloaded backup file ${filename}`);
+    showToast('Exported MEDICARE PLUS Pharmacy & Healthcare JSON backup');
   }, [
-    profile,
-    effectiveBookings,
-    effectiveAppliances,
-    effectiveWarranties,
-    membership,
-    soundEnabled,
+    pharmacies.length,
+    medicines.length,
+    medicineOrders,
+    doctorAppointments,
+    ambulanceServices.length,
+    paymentTransactions,
     showToast,
   ]);
 
@@ -3970,31 +3599,22 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     authReady,
     user,
     isAdmin,
-    demoMode,
-    setDemoMode,
-    demoRole,
-    setDemoRole,
     profile,
-    services,
+    pharmacies,
+    medicines,
+    cart,
+    cartItemsDetailed,
+    cartTotalQty,
+    cartRequiresPrescription,
+    cartSubtotalINR,
+    cartMrpTotalINR,
+    medicineOrders,
+    ambulanceServices,
     offers,
-    reviews,
-    bookings: effectiveBookings,
-    technicianAssignedBookings: effectiveTechAssignedBookings,
-    technicians: effectiveTechnicians,
-    myTechnicianProfile,
-    warrantyCertificates: effectiveWarranties,
-    appliances: effectiveAppliances,
-    paymentTransactions: mergedPaymentTransactions,
+    paymentTransactions,
     membership,
     allMemberships,
     appConfig,
-    serviceAreas,
-    serviceAreasLoaded,
-    areaRequests,
-    checkedPincode: localPrefs.checkedPincode,
-    setCheckedPincode,
-    checkPincodeAvailability,
-    submitAreaInterestRequest,
     allCustomers,
     supportTickets,
     notifications,
@@ -4003,8 +3623,6 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     toastMessage,
     signInOpen,
     setSignInOpen,
-    gatewayConfigured,
-    gatewayMode,
     pendingEmailChange,
     requestEmailChangeVerification,
     confirmVerifiedEmailUpdate,
@@ -4020,51 +3638,56 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
     updateProfileDetails,
     saveAddresses,
     saveFamilyMembers,
-    toggleFavouriteService,
+    toggleFavouriteMedicine,
     clearLocalCache,
+    addToCart,
+    updateCartQty,
+    removeFromCart,
+    clearCart,
+    computeDeliveryCharge,
+    createMedicineOrder,
+    cancelMedicineOrder,
+    initiateMedicineOrderPayment,
     consultationsUsedThisPeriod,
     consultationsRemaining,
-    getServiceMemberDiscountPercent,
     getDoctorDiscountPreview,
-    createBooking,
-    cancelBooking,
-    respondToExtraWorkQuote,
-    submitBookingReview,
-    submitSupportTicket,
     doctorAppointments,
     createDoctorAppointment,
+    rescheduleDoctorAppointment,
     cancelDoctorAppointment,
     initiateDoctorAppointmentPayment,
     allKeralaHospitals,
     firestoreHospitalsCount: firestoreHospitals.length,
+    savedHospitalIds,
+    savedHospitalsOffline,
+    recentHospitals,
+    toggleSavedHospital,
+    recordViewedHospital,
+    userCoords,
+    locationStatus,
+    requestUserLocation,
+    appointmentRemindersEnabled: localPrefs.appointmentRemindersEnabled,
+    setAppointmentRemindersEnabled,
+    notificationPermission,
+    requestBrowserNotificationPermission,
+    sendAppointmentReminderPreview,
     addKeralaHospital,
     adminVerifyKeralaHospital,
     deleteKeralaHospital,
-    updateCustomerBookingMeta,
-    initiateBookingPayment,
-    simulateDemoPayment,
     activateFreeMembership,
     upgradePaidMembership,
-    registerServiceProvider,
-    saveAppliance,
-    deleteAppliance,
-    technicianUpdateJob,
-    technicianSetAvailability,
-    adminUpdateBooking,
-    adminSaveTechnician,
-    adminToggleTechnicianVerified,
-    adminDeleteTechnician,
-    adminIssueWarrantyCertificate,
+    submitSupportTicket,
+    adminSeedPharmacyCatalog,
+    adminSavePharmacy,
+    adminDeletePharmacy,
+    adminSaveMedicine,
+    adminDeleteMedicine,
+    adminReviewPrescription,
+    adminUpdateMedicineOrderStage,
+    adminSaveAmbulanceService,
+    adminDeleteAmbulanceService,
     adminProcessRefund,
     adminSaveAppConfig,
-    adminSaveService,
-    adminDeleteService,
-    adminSeedCatalog,
-    adminSaveServiceArea,
-    adminDeleteServiceArea,
-    adminSeedStarterServiceAreas,
-    adminUpdateAreaRequestStatus,
-    adminDeleteAreaRequest,
     downloadJsonBackup,
     playTap,
   };
@@ -4072,8 +3695,10 @@ export const ServeonProvider: React.FC<{ children: React.ReactNode }> = ({
   return <ServeonContext.Provider value={value}>{children}</ServeonContext.Provider>;
 };
 
-export function useServeon() {
+export function useServeon(): ServeonContextValue {
   const ctx = useContext(ServeonContext);
-  if (!ctx) throw new Error('useServeon must be used within ServeonProvider');
+  if (!ctx) {
+    throw new Error('useServeon must be used within a ServeonProvider');
+  }
   return ctx;
 }
